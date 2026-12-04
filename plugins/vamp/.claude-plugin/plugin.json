@@ -1,0 +1,10 @@
+{
+  "name": "vamp",
+  "version": "0.1.0",
+  "description": "A Busy Bar desk panel and cmux queue for the Claude Code sessions waiting on you, with /vamp to park sessions and find them again",
+  "author": { "name": "Jimmy Steinmetz", "url": "https://github.com/jimmysteinmetz" },
+  "homepage": "https://github.com/jimmysteinmetz/b-sides/tree/main/plugins/vamp",
+  "repository": "https://github.com/jimmysteinmetz/b-sides",
+  "license": "MIT",
+  "keywords": ["busy-bar", "cmux", "queue", "focus", "sessions"]
+}

@@ -10,6 +10,11 @@
       "name": "speedread",
       "source": "./plugins/speedread",
       "description": "RSVP speed reader for long prose: one word at a time at a fixed focal point"
+    },
+    {
+      "name": "vamp",
+      "source": "./plugins/vamp",
+      "description": "A Busy Bar desk panel and cmux queue for the Claude Code sessions waiting on you"
     }
   ]
 }
