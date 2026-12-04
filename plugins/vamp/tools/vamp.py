@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import click
@@ -13,6 +14,7 @@ import click
 # Allow imports from repo root
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from lib import park as parked
 from tools import agent_queue, bar, park
 
 LOOSE = {"ignore_unknown_options": True, "allow_extra_args": True}
@@ -60,6 +62,15 @@ def morning(ctx: click.Context) -> None:
 def brief(ctx: click.Context) -> None:
     """Write up the day for reading: today's calendar plus the morning review."""
     ctx.invoke(agent_queue.cli, show_brief=True)
+
+
+@cli.command()
+def gator() -> None:
+    """Say what the alligator on the Bar is up for, then open it and clear it, as Start does."""
+    if up := parked.gators(parked.load()):
+        woke = up[0]["woke"]
+        click.echo(f"{up[0]['id']} ({woke['trigger']}): {woke['why']}")
+    click.echo(bar.answer_gator(True, datetime.now().astimezone()))
 
 
 @cli.command("park", context_settings=LOOSE)

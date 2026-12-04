@@ -2,7 +2,7 @@
 name: vamp
 description: Jimmy's Busy Bar desk in Claude - /vamp park parks this session, /vamp find <link> finds the session behind a message, and every other verb runs the vamp command (queue, morning, brief, list, show, open, done, focus, sweep...).
 disable-model-invocation: true
-argument-hint: "[park [#tag ...] | find <link or text> | morning | brief | list | show <name> | open <name> | done <name> | focus [min] | sweep [min] | cancel | line [text]]"
+argument-hint: "[park [#tag ...] | find <link or text> | morning | brief | list | show <name> | open <name> | gator | done <name> | focus [min] | sweep [min] | cancel | line [text]]"
 ---
 
 # vamp
