@@ -33,6 +33,32 @@ That puts `vamp` on your PATH. Then:
 
 `vamp --help` lists the verbs. [CLAUDE.md](CLAUDE.md) explains how the pieces fit together and why.
 
+## Teach Claude the handoff block
+
+The minutes above each character, the deadline tags in the queue, and the "needs you" line all come from a short block that Claude ends its turns with. Claude only writes it if your `~/.claude/CLAUDE.md` asks for it, so paste this in:
+
+```
+## Handoff block
+When my prompt ends with a line starting "check:", treat it as the acceptance
+question for that turn. When you finish a turn in which you did work, or you
+stop to wait on me, end the message with exactly:
+
+-- handoff --
+Goal: <one line: what this session is for>
+Check: <my check restated, the answer, and how you verified it; omit if I gave none>
+Needs you: <the specific decision or action I owe, or "review only", or "nothing">
+Time: <my hands-on minutes for that: 2m, 5m, 10m, 20m, 30m or 60m; omit if I owe nothing>
+Due: <YYYY-MM-DD; only if I stated a deadline in this session, otherwise omit>
+
+Time is my attention only, never your run time: reading this block and the
+output I need, deciding, and anything I have to run or click myself. Round up.
+Never infer a Due date; write one only when I have said when it is needed.
+Plain text, no markdown. Subagents do not add it. Skip it for short
+conversational answers.
+```
+
+Without it, waiting sessions still show up, but with no minutes, except for questions and plan approvals, which get a default estimate. `lib/handoff.py` parses the block, so if you change the field names, change them there too.
+
 ## Settings
 
 | Variable | Used by | What it is |
