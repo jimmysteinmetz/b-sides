@@ -1,0 +1,214 @@
+# Busy Bar desk panel
+
+A 72x16 LED panel on the owner's desk (a Busy Bar, facing him) and the `vamp` queue in cmux.
+Together they show which Claude Code sessions are waiting on him, how many minutes each
+needs, and how long until his next call. The point is to cut his re-entry cost into waiting
+sessions, so every change is judged by one question: does it make the next session easier
+to pick, without pulling his eye while he works?
+
+Flow: cmux + `~/.claude/sessions` -> `lib/handoff.py` (cards) -> `tools/bar.py`
+`current_panel` -> `lib/busybar/scenes.py` (frame) -> `lib/busybar/device.py` (the Bar),
+plus one sidebar pill per cmux workspace.
+
+Open work, the decisions already made with their reasons, and what is still unverified
+live in `~/.claude/plans/i-just-purchased-this-rippling-floyd.md`. Read its Decisions and
+Progress sections before changing behaviour or picking up an unfinished phase.
+
+## Working here
+
+- One command, `vamp` (`tools/vamp.py`), mounts every user verb of `queue`, `park` and `bar`
+  (eod, morning, brief, purge, list, show, open, resume, done, goal, sweep, focus, cancel,
+  line); plumbing (facts, record, search, wake, check, daemon, calendar-login, preview, panel,
+  push) is hidden from `--help`. The `/vamp` skill (`skills/vamp/SKILL.md`; `~/.claude/skills/vamp` links here) takes the
+  same verbs in Claude. `queue`, `park`, `bar`, `/park` and `/park-find` are aliases until the
+  2026-12-16 retro; then drop them from `pyproject.toml` and `~/.claude/skills`. New verbs go
+  in `vamp`, never as a new top-level command or skill.
+- Self-contained uv project: `uv run pytest`, `uv run ruff check .`, `uv run vamp --help`,
+  `uv run vamp`. Run from this directory.
+- The always-on daemon is the launchd job `com.jstooling.busybar`
+  (`~/Library/LaunchAgents/com.jstooling.busybar.plist`, log `~/.busybar/daemon.log`). It
+  runs the installed copy under `~/.local/share/uv/tools/busybar-desk`, so a branch switch
+  cannot pull its code away, and keeps running old code until reinstalled:
+  `uv tool install --reinstall .`, then
+  `launchctl kickstart -k gui/$(id -u)/com.jstooling.busybar`, then confirm on the device.
+  Only one daemon draws at a time (`~/.busybar/daemon.lock`); a second one waits its turn.
+- launchd must start it through `uv` (`uv run --no-project --python <tool venv python> -m
+  tools.bar daemon`). macOS lets a background job reach the Bar only if the program launchd
+  starts holds Local Network permission, and uv has it; started as Python directly, every
+  request fails with "No route to host".
+- Verify without seeing the LEDs by reading the Bar's screen buffer back
+  (`BusyBar("10.0.4.20").frame("front")`), at least 50 ms after a draw; sooner returns the
+  previous frame. Then ask the owner to look, since the buffer is not the LEDs.
+- A new or changed panel state gets a `gallery()` entry in `tools/bar.py` and a test on
+  the pixel grid in `tests/test_busybar_scenes.py`. Then `uv run vamp preview <dir>` and
+  publish `<dir>/bot-queue-panels.html` to https://claude.ai/artifact/JiS3hv6nyb2GMuuwhAvagk.
+- Test fixtures and the preview page use invented names. Real session and client names
+  stay on the machine.
+- This folder is public (b-sides). The generic casts (BOTS, CRITTERS) live in
+  `lib/busybar/characters.py`; the owner's own load from `~/.busybar/characters.json`,
+  which stays off GitHub. No employer, client or licensed-character names in the repo.
+
+## Panel rules
+
+- Calm: a frame changes only when the state behind it changes. The only motion is the
+  one-shots at boundaries (queue cleared, countdown ended, close-out). No sound.
+- The alligator is the one deliberate exception (plan decisions P10-P12): when a parked item
+  wakes with the reply he was waiting for, something only he can do, or a teammate blocked,
+  it surfaces on the left in place of the queue and snaps twice, with one short snap from the
+  Bar's speaker (`snap.wav`, raw PCM made in `device.py`, uploaded once per run). Still
+  unhandled ten minutes after it last played, it comes back silent and vicious with a red eye,
+  twice at most. In a call or focus countdown only its eye shows and the entrance waits.
+  Ignored two hours after it surfaced, it steps down to a card in the queue.
+- One meaning per colour. Green block: the session to open first, the first in line that
+  fits before the clock on the right runs out; none when nothing fits. Floor bricks: one per
+  session dealt with today (answered, read or closed), laid from the right in bronze; once 18
+  fill the floor, each one turns the next brick from the right silver, then gold (54 make an
+  all-gold floor, which stays). The count is in `~/.busybar/cleared.json` and starts over
+  each day. Orange: a call is 5 minutes away, or a source is unreadable. Grey: a session
+  still working, or everything, floor included, while he is in a call or focus countdown.
+  White: values. Cyan: labels. Olive over blue water: the alligator. Red: its eye once it has
+  had to come back, and nothing else.
+- Every colour must change what he does next or how the day feels. On 2026-12-01 he dropped
+  the asked/finished/aged block colours ("different flavors of needs your attention") and the
+  always-on brick floor, which carried nothing. Keep the bottom rows dark otherwise. The same
+  day he filled the gold floor before lunch and asked for metals: bronze, then silver, then
+  gold, so a full floor still has somewhere to go.
+- The number above a head is the owner's hands-on minutes, from the `Time:` line of the
+  session's handoff block. It is grey when it will not fit before the clock on the right runs
+  out: the next busy event, or a sweep if it ends first.
+- The clock counts down to the next timed busy event, solo ones included (a pickup or other hard
+  stop counts). Focus time, out of office, working location, declined, free and
+  all-day events never count. Call hours, the first call and the day shape count calls only.
+- A session keeps its character from when it starts working until he has dealt with it
+  (`~/.busybar/cast.json` carries this across daemon restarts).
+- Friday once the last call is over, and Monday morning when Friday's was skipped, the clock
+  gives way to `PURGE` over the park list's count until `vamp purge` runs (its last run is
+  in `~/.busybar/purge.json`). A call, a countdown and the orange five-minute clock still win.
+- Urgency comes from facts (asked vs finished, a stated `Due:` date, client directory),
+  never from an agent's own rating.
+- An unreadable source shows `CAL ?` or `CMUX ?` rather than an old value, and every
+  drawing expires after 180 s so a dead daemon leaves a dark panel. A live panel with
+  nothing to show keeps one dim pixel lit in the bottom-right corner, so dark still means off.
+
+## Couplings no file confesses
+
+- The `-- handoff --` block is defined in the owner's global `~/.claude/CLAUDE.md` and
+  parsed by `lib/handoff.py`. Change the two together, and show him the global wording
+  before writing it.
+- `lib/auth.py` is a copy of `lib/auth.py` in the owner's private tools repo. Both read the
+  same calendar token, so that repo's `today` and `timesheet` tools depend on
+  `vamp calendar-login` too.
+- cmux is read-only to this project, with five exceptions the owner asked for: the sidebar
+  pill (`set-status bar`), the queue's jump key, which moves his focus only when he
+  presses it, the close-out closing the tabs of parked and finished sessions after his
+  one confirmation (`close-surface --force`, approved 2026-12-02; cmux refuses a workspace's
+  last tab, so then `workspace close --force` closes its workspace), and `vamp open` opening
+  the session he picked in the finder in a new workspace (`new-workspace --focus true`, or a
+  jump when it is already open; decision P6), and the purge's `r` opening an item in a new
+  workspace behind the purge (`--focus false`, decision P8), and opening a woken item from
+  the alligator's Start or its number in the queue (`open_item` in `tools/park.py`, the same
+  as `vamp open`; decision P12).
+- In its default socket mode cmux answers only its own descendants, so the launchd daemon
+  needs `"socketControlMode": "allowAll"` in `~/.config/cmux/cmux.json` and shows `CMUX ?`
+  without it. Password mode was tried on 2026-11-20 and locked out cmux's own tools. The
+  plan's Progress section says which mode is live.
+- Countdowns (`vamp sweep`, `vamp focus`, `vamp cancel`, the queue's `s` and `f`) live in
+  `~/.busybar/countdown.json`. Starting one runs the macOS Shortcut `Bar Focus On`; the
+  daemon notices the end, runs `Bar Focus Off` and plays the one-shot. The owner made both
+  Shortcuts by hand (one Set Focus action each, Do Not Disturb), so renaming them here
+  breaks muting without an error. Starts, ends and queue jumps go to `~/.busybar/log.jsonl`
+  for the timesheet draft. While a countdown runs the daemon holds `caffeinate -i` until its
+  end, because a sleeping Mac stops drawing and the Bar goes dark mid-timer.
+- Close-out (`vamp eod`) writes `~/.busybar/closeout/<date>.json`; that file existing is
+  the daemon's only signal to play the dozing one-shot and draw a blank panel, controls
+  ignored, until the date changes. Deleting today's file brings the panel back. The file is
+  also uploaded with the owner's gcloud application-default login to
+  `gs://$BUSYBAR_CLOSEOUT_BUCKET/closeout/` for the morning brief job (unset: kept locally,
+  with a note). It holds real session titles and client names, so keep the bucket inside
+  your employer's GCP org. Drive for
+  desktop is not an option: macOS keeps cmux out of `~/Library/CloudStorage`.
+  `vamp morning` reads the newest file back: what was carried over, with its next step,
+  then the park list's soon items. `vamp brief` sends that review plus today's calendar
+  (`lib/brief.py`: titles, attendee names, agenda text cut before any join link or passcode)
+  to Gemini on Vertex AI in `$BUSYBAR_GCP_PROJECT` with the owner's application-default
+  login, and prints the written brief he reads first thing. He runs it by hand; the plan's
+  audio job is not built.
+- `/vamp park` is `skills/vamp/park.md`, reached through `~/.claude/skills/vamp` so it runs
+  in every repo. It drives `vamp facts` and `vamp record`
+  (`lib/park.py`, `tools/park.py`): `vamp facts` reads the transcript, `vamp record` takes the
+  skill's JSON. The record format is written out in both places; change them together. Items
+  are one JSON file each in `~/.busybar/park/`; project goals are in
+  `~/.busybar/project-goals.json`. The design (decisions P1-P13) is section 8 of the plan.
+  The close-out's `p` runs the skill headlessly with `park.headless()`, whose tool list the
+  owner approves before any change. `--restricted` skips user skills, so it sends the skill's
+  text as the prompt rather than `/vamp park`. `CMUX_CLAUDE_HOOKS_DISABLED=1` keeps cmux's claude
+  wrapper from tying that copy to the close-out's own tab. Its output goes to
+  `~/.busybar/park/runs/<session>.log`.
+- `vamp purge` walks the park list, one key per item (decision P8): Enter keeps and counts
+  one more purge survived (`purges`), `d` done, `x` drop (both move the item to `park/done/`
+  with an `outcome`), `r` opens it in a new workspace behind the purge. After two purges kept
+  untouched, Enter drops and `k` keeps. A parked session whose transcript Claude Code deletes
+  within a week (`cleanupPeriodDays`, 30 by default, from the file's last change) says so.
+- Wakes (decisions P9-P12) sit on a park item as `woke` until he clears them; checks only add.
+  `vamp wake <name> --trigger reply|only-you|blocked|fyi --why ... [--from] [--thread]` is how
+  anything puts one there, and is the interface for the wake checks (plan step 5). The daemon
+  runs the alligator's clock in `park.gator_tick` and writes back only `woke`, over a fresh
+  read, so a park or purge at the same moment keeps its change. Start opens the item the
+  alligator shows and Back dismisses it, but only while it is up full size; in a call or
+  focus countdown the buttons keep their usual meaning. In the queue, wakes take the first
+  numbers and `x` dismisses the first. Every outcome (opened, dismissed, ignored, done,
+  dropped) is a line in `~/.busybar/wakes.jsonl`, for the wake checks to learn from.
+- The wake checks (`vamp check`, `lib/wakecheck.py`, decision P9) run from the launchd job
+  `com.jstooling.busybar.wake` every quarter hour and exit at once outside weekdays
+  7:00-19:00: Opus at 7, 12 and 19 (or the first run after, if the Mac slept), Haiku between.
+  Each is a headless `claude -p --restricted` with only ToolSearch and the read-only connector
+  calls in `CHECK_TOOLS`, whose list the owner approves before any change. It answers JSON;
+  `decide` checks it and `apply` writes it, so the model changes nothing itself. Each thread's
+  newest message is kept on the item as `seen`. Haiku can wake only on a thread whose newest
+  message changed, which stops reworded news replaying the alligator; the Opus review may also
+  raise an FYI, unless the owner already dealt with that message (`mark` in `wakes.jsonl`).
+  `MCP_CONNECTION_NONBLOCKING=false` is load-bearing: without it the connectors attach after
+  the first turn and the model often answers without reading anything. Long Gmail threads are
+  read message by message from the snippet, since one quoted reply can pass the tool output
+  limit. `pr:` threads are not read (no connector reaches a self-hosted PR server). Runs, changes and
+  cost go to `~/.busybar/checks.jsonl`; `vamp check --model haiku --dry-run` shows what a run
+  would change without saving. The purge opens with how wakes were handled since the last one.
+- `/vamp find` sits beside it in `skills/vamp/find.md`. It reads
+  the thread with the connectors, then drives `vamp search` (JSON the skill reads; its field
+  names are written out in the skill) and `vamp open`. `vamp search` reads every
+  transcript under `~/.claude/projects/*/` on each run, about 3 s for 0.9 GB, and skips
+  sessions that ran `/vamp find` or the older `/park-find` (`FIND_MARKS`), since those hold
+  every term searched.
+
+## The device
+
+- USB network address `10.0.4.20`, HTTP API, unauthenticated: draw to it and store only
+  the one panel image.
+- Firmware 1.4.1 (device API 27.15.0) since 2026-11-20, newer than `busylib` targets, so
+  the client keeps its default version check. Updates go in by hand as a `.tgz` from the
+  firmware's GitHub releases, through http://10.0.4.20 → Firmware → Update from file; the
+  Bar's Wi-Fi is off, so it never updates itself. After an update, rerun the checks listed
+  in the plan before trusting the panel.
+- Buttons, wheel and switch (`lib/busybar/controls.py`, a thread on `/api/status/ws`): 1.4.1
+  reports every press, wheel step and switch move in every switch position, while the Bar's
+  own screens also act on them (Start in BUSY starts its own 15-minute timer; APPS and
+  SETTINGS scroll). Only CUSTOM leaves them alone, so the daemon acts only there: Start
+  sweeps, a wheel press focuses, Back cancels (with no countdown running, in a call, it ends
+  that call early: `~/.busybar/left-call.json`, and the next call still counts), a turn steps
+  through the calls, focus and day views, which return to the queue 15 s after the last
+  turn. The switch is reported only when it moves, so the daemon takes it to be on CUSTOM until then. In CUSTOM, Back also
+  swaps our drawing for the Bar's default screen; the daemon redraws at once and again
+  after the press. Outside CUSTOM draws fail with "Not drawn due to low priority", logged once.
+- A frame is one PNG asset plus one image element. On 1.0.2 uploads closer than 150 ms
+  failed with HTTP 500; on 1.4.1 they do not, but the gap stays to pace one-shots and
+  `device.py` still retries once.
+
+## Handle as opaque
+
+Check that these exist; leave their contents unread and unprinted:
+`~/.config/js-tooling/oauth-client.json`, `~/.config/js-tooling/calendar-token.json`,
+`~/.local/state/cmux/socket-control-password`, and `socketPassword` in
+`~/.config/cmux/cmux.json`.
+
+Show the owner the exact content before writing a launchd plist, `~/.claude/CLAUDE.md`, or
+`~/.config/cmux/cmux.json`.

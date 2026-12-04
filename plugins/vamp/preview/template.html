@@ -1,0 +1,213 @@
+<title>Bot Queue Panels</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Silkscreen:wght@400;700&display=swap">
+<style>
+  /* Layout: a spec sheet. Legend first, then every panel state at LED scale in a two-column grid. */
+  :root {
+    --bg: #eef1f4;
+    --fg: #151a21;
+    --muted: #56606d;
+    --line: #cfd6de;
+    --accent: #0b7fb8;
+    --device: #05060a;
+    --device-edge: #2a3038;
+    --led-off: #14171c;
+    --display: "Silkscreen", "Courier New", monospace;
+    --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0c0f13; --fg: #e7ebf0; --muted: #98a3b0; --line: #262d36; --accent: #3cbcfc;
+      --device: #000000; --device-edge: #2f3640; --led-off: #111418; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0c0f13; --fg: #e7ebf0; --muted: #98a3b0; --line: #262d36; --accent: #3cbcfc;
+    --device: #000000; --device-edge: #2f3640; --led-off: #111418; color-scheme: dark;
+  }
+  body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.55; }
+  .wrap {
+    max-width: 1120px; margin: 0 auto; padding-block: 28px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex; flex-direction: column; gap: 40px;
+  }
+  header { display: flex; flex-direction: column; gap: 10px; }
+  .spec { font-family: var(--display); font-size: 12px; letter-spacing: 0.06em; color: var(--accent); text-transform: uppercase; }
+  h1 { font-family: var(--display); font-weight: 700; font-size: clamp(26px, 5vw, 40px); line-height: 1.1; margin: 0; text-wrap: balance; }
+  h2 { font-family: var(--display); font-weight: 400; font-size: 18px; margin: 0; text-wrap: balance; }
+  p { margin: 0; max-width: 65ch; }
+  .lead { color: var(--muted); font-size: 16px; }
+  section { display: flex; flex-direction: column; gap: 16px; }
+  .section-head { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 18px; }
+  .section-head p { color: var(--muted); }
+
+  .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 28px; margin: 0; padding: 0; list-style: none; }
+  .legend li { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
+  .swatch { flex: none; width: 12px; height: 12px; border-radius: 2px; transform: translateY(1px); box-shadow: 0 0 0 1px var(--line); }
+  .legend b { font-weight: 600; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 28px 24px; }
+  figure { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .device { background: var(--device); border: 1px solid var(--device-edge); border-radius: 10px; padding: 10px; }
+  canvas { display: block; width: 100%; max-width: 100%; aspect-ratio: 72 / 16; }
+  figcaption { display: flex; flex-direction: column; gap: 2px; }
+  .cap-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .cap-title { font-weight: 600; }
+  .cap-note { color: var(--muted); font-size: 14px; }
+  button.play {
+    font-family: var(--display); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase;
+    color: var(--bg); background: var(--accent); border: 0; border-radius: 4px; padding: 6px 12px; cursor: pointer; flex: none;
+  }
+  button.play:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  button.play[disabled] { opacity: 0.55; cursor: default; }
+  footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="spec">Front panel · 72 × 16 LEDs · 158 × 35 mm at 2.2 mm pitch</div>
+    <h1>Bot Queue Panels</h1>
+    <p class="lead">Every state the desk panel can show, drawn by the same renderer the daemon uses. One character stands in line for each Claude Code session waiting on you, in the order to take them, and the number above each head is the minutes it needs from you. A green block marks the one to open first. Bricks along the bottom are the sessions you have already dealt with today, bronze at first, then silver, then gold. In cmux, the workspace that session lives in carries a pill with the character's name, green where to start. The cast changes every day. The number on the right is the time that bounds your current stretch.</p>
+  </header>
+
+  <section aria-labelledby="legend-h">
+    <div class="section-head">
+      <h2 id="legend-h">Reading it</h2>
+    </div>
+    <ul class="legend">
+      <li><span class="swatch" style="background:#38d048"></span><span><b>Green block</b> the session to open first: the first in line that fits before your next call, or before a sweep ends. No green block means nothing fits, so park.</span></li>
+      <li><span class="swatch" style="background:linear-gradient(90deg,#b87030 0 33%,#bcc4d0 33% 67%,#f8d030 67%)"></span><span><b>Bronze, silver, gold bricks</b> one for every session you have dealt with today, laid in bronze from the right under the clock. Once 18 fill the floor, each one turns the next brick silver, then gold. The floor starts empty each morning.</span></li>
+      <li><span class="swatch" style="background:#f85820"></span><span><b>Orange</b> a call is 5 minutes away, or a source can't be read. Nothing else is ever orange.</span></li>
+      <li><span class="swatch" style="background:#485060"></span><span><b>Grey figures</b> sessions that are still working and need nothing from you yet. The same character lights up when it finishes or asks. In a focus countdown or a call the whole queue and the floor go grey instead, and no block or numbers light up until it ends. A grey number on its own means that session will not fit before your next call. One grey light in the corner means the panel is on with nothing to show.</span></li>
+      <li><span class="swatch" style="background:#fcfcfc"></span><span><b>White</b> values: minutes to the next call, minutes a session needs, your focus line.</span></li>
+      <li><span class="swatch" style="background:#3cbcfc"></span><span><b>Cyan</b> labels, and the gem that marks today's focus.</span></li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="stills-h">
+    <div class="section-head">
+      <h2 id="stills-h">While you work</h2>
+      <p>Nothing here moves. A panel changes only when the state behind it changes, and the minute number ticks down once a minute.</p>
+    </div>
+    <div class="grid" id="stills"></div>
+  </section>
+
+  <section aria-labelledby="cast-h">
+    <div class="section-head">
+      <h2 id="cast-h">The cast</h2>
+      <p>Five sets take turns, one whole day each. A waiting session keeps the same character until you have dealt with it, and no two sessions share one, so nothing on the panel swaps while you work. Each figure is 7 by 8 pixels.</p>
+    </div>
+    <div class="grid" id="cast"></div>
+  </section>
+
+  <section aria-labelledby="shots-h">
+    <div class="section-head">
+      <h2 id="shots-h">At a boundary</h2>
+      <p>Three short animations, each played once at a moment when you are meant to look up anyway. Press Play to see one.</p>
+    </div>
+    <div class="grid" id="shots"></div>
+  </section>
+
+  <footer>Session names and the focus line shown here are made-up examples. The characters are hand-drawn fan renditions for one desk, not official artwork. Animations are a preview: how the device plays them is not yet confirmed.</footer>
+</div>
+
+<script type="application/json" id="frames">__DATA__</script>
+<script>
+  const data = JSON.parse(document.getElementById("frames").textContent);
+  const SPEED = { "queue-cleared": 150, "time-up": 260, "lights-out": 650 };
+  const drawn = [];
+
+  function draw(canvas, frame) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth;
+    if (!w) return;
+    const cell = w / 72;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(cell * 16 * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    const off = getComputedStyle(document.documentElement).getPropertyValue("--led-off").trim();
+    const r = cell * 0.4;
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 72; x++) {
+        const key = frame[y][x];
+        const lit = key !== "K";
+        ctx.shadowBlur = lit ? cell * 0.7 : 0;
+        ctx.shadowColor = lit ? data.palette[key] : "transparent";
+        ctx.fillStyle = lit ? data.palette[key] : off;
+        ctx.beginPath();
+        ctx.arc((x + 0.5) * cell, (y + 0.5) * cell, lit ? r : r * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function card(state) {
+    const fig = document.createElement("figure");
+    const device = document.createElement("div");
+    device.className = "device";
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", state.title + ". " + state.note);
+    device.appendChild(canvas);
+    const cap = document.createElement("figcaption");
+    const row = document.createElement("div");
+    row.className = "cap-row";
+    const title = document.createElement("span");
+    title.className = "cap-title";
+    title.textContent = state.title;
+    row.appendChild(title);
+    cap.appendChild(row);
+    if (state.note) {
+      const note = document.createElement("span");
+      note.className = "cap-note";
+      note.textContent = state.note;
+      cap.appendChild(note);
+    }
+    fig.append(device, cap);
+    const entry = { canvas, frame: state.frames[0] };
+    drawn.push(entry);
+
+    if (state.frames.length > 1) {
+      const btn = document.createElement("button");
+      btn.className = "play";
+      btn.type = "button";
+      btn.id = "play-" + state.slug;
+      btn.textContent = "Play";
+      btn.addEventListener("click", () => {
+        btn.disabled = true;
+        let i = 0;
+        const step = () => {
+          entry.frame = state.frames[i];
+          draw(canvas, entry.frame);
+          i += 1;
+          if (i < state.frames.length) {
+            setTimeout(step, SPEED[state.slug] || 160);
+          } else {
+            setTimeout(() => {
+              entry.frame = state.frames[0];
+              draw(canvas, entry.frame);
+              btn.disabled = false;
+            }, 1400);
+          }
+        };
+        step();
+      });
+      row.appendChild(btn);
+    }
+    return fig;
+  }
+
+  for (const state of data.states) {
+    const home = state.slug.startsWith("cast-") ? "cast" : state.frames.length > 1 ? "shots" : "stills";
+    document.getElementById(home).appendChild(card(state));
+  }
+  const redraw = () => drawn.forEach((d) => draw(d.canvas, d.frame));
+  redraw();
+  window.addEventListener("resize", redraw);
+  if (window.matchMedia) {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
+  }
+  new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>

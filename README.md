@@ -7,6 +7,7 @@ Small mods for Claude Code, like new slash commands and side panes. Each one ins
 | Plugin | What it does |
 | --- | --- |
 | [speedread](plugins/speedread) | Plays Claude's last reply, a markdown file, or pasted text one word at a time in a side pane. |
+| [vamp](plugins/vamp) | Shows the Claude Code sessions waiting on you on a Busy Bar desk panel and in a cmux queue, and parks sessions to pick up later. Needs the hardware and a Python tool; see its README. |
 
 ## Install
 
