@@ -106,7 +106,7 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   the session he picked in the finder in a new workspace (`new-workspace --focus true`, or a
   jump when it is already open; decision P6), and the purge's `r` opening an item in a new
   workspace behind the purge (`--focus false`, decision P8), and opening a woken item from
-  the alligator's Start or its number in the queue (`open_item` in `tools/park.py`, the same
+  the alligator's Start, `vamp gator` or its number in the queue (`open_item` in `tools/park.py`, the same
   as `vamp open`; decision P12).
 - In its default socket mode cmux answers only its own descendants, so the launchd daemon
   needs `"socketControlMode": "allowAll"` in `~/.config/cmux/cmux.json` and shows `CMUX ?`
