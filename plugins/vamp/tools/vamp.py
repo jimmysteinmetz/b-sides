@@ -45,7 +45,7 @@ def eod() -> None:
 
 @cli.command()
 def purge() -> None:
-    """Walk the park list, one key per item: keep, done, drop or resume."""
+    """Scan for news, then walk the park list: keep, done, drop, resume, do it, ticket."""
     _terminal("purge")
     agent_queue.purge()
 
