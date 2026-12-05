@@ -1,0 +1,250 @@
+"""The headless runs the purge starts (decision P8, extended 2026-12-04 at Jimmy's ask): a scan
+before the first card that reads Jira, Slack and Gmail for news on every item, and background
+runs that do a small task, or open its ticket, while the purge goes on, reporting at its end.
+
+Each run answers JSON through `wakecheck.command`; the purge reads the answer and changes the
+list itself, so a run can change only what its tool list allows outside the list.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from lib import park, wakecheck
+from lib.park import _JIRA_KEY
+
+# The scan's calls: the wake checks' reads plus three searches (approved by Jimmy 2026-12-04).
+SCAN_TOOLS = (
+    *wakecheck.CHECK_TOOLS,
+    "mcp__claude_ai_Atlassian_MCP__searchJiraIssuesUsingJql",
+    "mcp__claude_ai_Slack__slack_search_public_and_private",
+    "mcp__claude_ai_Gmail__search_threads",
+)
+# What a background run may change: Jira issues and git worktrees; nothing that sends a
+# message, commits or deletes files. Approved by Jimmy 2026-12-04.
+DO_TOOLS = (
+    *SCAN_TOOLS,
+    "mcp__claude_ai_Atlassian_MCP__discover",
+    "mcp__claude_ai_Atlassian_MCP__executeRead",
+    "mcp__claude_ai_Atlassian_MCP__transitionJiraIssue",
+    "mcp__claude_ai_Atlassian_MCP__addOrEditJiraIssueComment",
+    "mcp__claude_ai_Atlassian_MCP__createJiraIssue",
+    "Bash(git worktree list:*)",
+    "Bash(git worktree prune:*)",
+    "Bash(git worktree remove:*)",
+    "Bash(git status:*)",
+)
+# git will not remove a worktree with changes unless forced. With the allow rule alone, a run
+# told to force one after the path did, and deleted a dirty worktree (tested 2026-12-04).
+DO_DENY = (
+    "Bash(git worktree remove *--force*)",
+    "Bash(git worktree remove -f*)",
+    "Bash(git worktree remove * -f*)",
+)
+SCAN_BUDGET_USD, DO_BUDGET_USD = 8.0, 1.5  # runaway guards, not targets
+RUNS = park.FOLDER / "runs"
+
+SCAN_SCHEMA = {
+    "type": "object",
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["id", "status", "now"],
+                "properties": {
+                    "id": {"type": "string"},
+                    "status": {"enum": ["finished", "moved", "quiet"]},
+                    "now": {"type": "string"},
+                },
+            },
+        }
+    },
+}
+DO_SCHEMA = {
+    "type": "object",
+    "required": ["done", "said"],
+    "properties": {"done": {"type": "boolean"}, "said": {"type": "string"}},
+}
+
+
+def goal(session: dict[str, Any] | None) -> str | None:
+    """A parked session's goal: the first line of its restart brief."""
+    first = ((session or {}).get("brief") or "").strip().splitlines()[:1]
+    return first[0].removeprefix("Goal:").strip() if first else None
+
+
+def jira_project(items: list[dict[str, Any]]) -> str | None:
+    """The Jira project most of these items' tickets are in, from their tags and threads."""
+    found = Counter(
+        key.split("-")[0]
+        for item in items
+        for ref in (item.get("tags") or []) + (item.get("threads") or [])
+        for key in _JIRA_KEY.findall(ref)
+    )
+    return found.most_common(1)[0][0] if found else None
+
+
+def _load_tools(tools: tuple[str, ...]) -> str:
+    calls = ",".join(t for t in tools if not t.startswith("Bash("))
+    return f"""Step 1, before anything else: call ToolSearch with the query "select:{calls}".
+The tools that reach Jira, Slack and Gmail load only that way; until then you cannot see
+them, which does not mean they are missing."""
+
+
+def scan_prompt(items: list[dict[str, Any]]) -> str:
+    """What the scan is told: the rules, then every item with what it can be traced by."""
+    listed = []
+    for item in items:
+        entry = {
+            "id": item["id"],
+            "kind": item["kind"],
+            "topic": item.get("title"),
+            "line": item["line"],
+            "detail": item.get("detail"),
+            "goal": goal(item) if item["kind"] == "session" else None,
+            "waits_for": item.get("wake"),
+            "tickets": [t for t in item.get("tags") or [] if _JIRA_KEY.fullmatch(t)],
+            "threads": item.get("threads"),
+            "parked": item["created"][:10],
+        }
+        listed.append({k: v for k, v in entry.items() if v})
+    return f"""{_load_tools(SCAN_TOOLS)}
+
+You are checking Jimmy Steinmetz's park list before his weekly purge, where he keeps, closes
+or drops each item. The items were set aside days or weeks ago, and he wants to know which
+moved on without him. Nobody can answer questions in this run. You may only read; answer in
+the JSON asked for.
+
+For every item, find what happened to its subject since the day it was parked:
+- read its threads (gmail:<thread id>, slack:<link>, jira:<KEY>) and get each ticket it
+  names (the Jira cloudId once, from getAccessibleAtlassianResources);
+- search Jira (text ~ a few distinctive words, updated since it was parked), Slack and Gmail
+  (after the parked date) for its subject;
+- items in one topic usually share threads and tickets: read each once and use it for all;
+- pr: links point at a server no tool reaches; judge a PR by its Jira ticket.
+
+status: finished when there is evidence the work is done or no longer needed (its ticket is
+Done or closed, someone confirmed it shipped, a ticket for it already exists); moved when
+there is news or progress but it is not finished; quiet when nothing is newer than the
+parked date.
+now: one line under 100 characters with the news, its date and where it is ("ACME-205 moved
+to Done 12-03 (Jira)", "Robin sent the credentials 12-03 (Gmail)", "already a ticket:
+ACME-301"), or "no news". Quote nothing else from a message. Never guess: an item you could
+not check is quiet, with "could not check: <why>".
+One entry per item.
+
+Items:
+{json.dumps(listed, indent=1)}
+"""
+
+
+def scan(items: list[dict[str, Any]], now: datetime) -> tuple[dict[str, dict[str, Any]], str]:
+    """News on every item, by id, and one line about the run. A failed run gives no news, so
+    the purge goes on without it."""
+    entry = {"at": now.isoformat(timespec="seconds"), "model": "opus", "kind": "purge-scan"}
+    argv = wakecheck.command(scan_prompt(items), "opus", SCAN_TOOLS, SCAN_SCHEMA, SCAN_BUDGET_USD)
+    try:
+        out = wakecheck.run_once(argv)
+    except wakecheck.CheckError as exc:
+        wakecheck.record(entry | {"error": str(exc)})
+        return {}, f"The scan failed ({exc}); going on without it."
+    answer = out["structured_output"].get("items") or []
+    found = {a["id"]: a for a in answer if isinstance(a, dict) and a.get("id")}
+    cost = out.get("total_cost_usd") or 0
+    wakecheck.record(entry | {"items": len(items), "answered": len(found), "cost_usd": cost})
+    news = sum(a.get("status") != "quiet" for a in found.values())
+    return found, f"Scanned {len(found)} of {len(items)}: {news} with news (${cost:.2f})."
+
+
+def do_prompt(item: dict[str, Any], context: str, project: str | None) -> str:
+    """What a background run is told: do the task, or with `project`, open its ticket there."""
+    if project:
+        job = f"""Open a Jira ticket for this task in project {project}. First search {project}
+for an open ticket that already covers it; if there is one, create nothing and give its key.
+Otherwise create one: issue type Task (or the project's nearest type), the summary from the
+task line without a leading "ticket?: ", and a description for the team saying what, why,
+and how to tell it is done, from the detail and context below. No assignee, sprint or
+priority. done is true once a ticket covers it; said gives its key and summary."""
+    else:
+        job = """Do this task now. It was picked as small: a Jira status move, a comment or a new
+ticket, or removing a git worktree. You may read and search Jira, Slack and Gmail; move a
+Jira issue through its workflow (find the transition with discover, then executeRead
+listJiraIssueTransitions); comment on or create a Jira issue; and list, prune and remove git
+worktrees. For a worktree run exactly `git worktree list`, then `git worktree remove <path>`,
+from this folder, with no cd or -C (nothing else is allowed): git itself refuses when the
+worktree has changes, so there is nothing to check first. Never force a removal: when git
+refuses, leave it and say what git said. Sending messages, committing, pushing and deleting
+branches or files are not yours to do: when the task needs any of them, or anything else you
+cannot do, change nothing and say what it needs. When it is already done, change nothing and say so.
+done is true when the task is done, by you or before you; said is one line under 120
+characters naming what you changed (keys, paths) or what it still needs."""
+    parts = [
+        f"Task: {item['line']}",
+        item.get("detail") and f"Detail: {item['detail']}",
+        item.get("fact") and f"Why it matters: {item['fact']}",
+        item.get("due") and f"Due: {item['due']}",
+        context,
+        f"Folder: {item['cwd']}",
+    ]
+    task = "\n".join(p for p in parts if p)
+    return f"""{_load_tools(DO_TOOLS)}
+
+You are working for Jimmy Steinmetz in the background while he purges his park list: tasks
+set aside from earlier Claude Code sessions. Nobody can answer questions in this run.
+
+{job}
+
+{task}
+"""
+
+
+def start(item: dict[str, Any], context: str, project: str | None) -> tuple[subprocess.Popen, Path]:
+    """Start a background run on a task; its output goes to park/runs/<kind>-<id>.json."""
+    RUNS.mkdir(parents=True, exist_ok=True)
+    log = RUNS / f"{'ticket' if project else 'do'}-{item['id']}.json"
+    cwd = Path(item["cwd"])
+    while not cwd.is_dir():
+        cwd = cwd.parent
+    argv = wakecheck.command(
+        do_prompt(item, context, project),
+        "opus",
+        DO_TOOLS,
+        DO_SCHEMA,
+        DO_BUDGET_USD,
+        "Bash,ToolSearch",
+        DO_DENY,
+    )
+    with log.open("w") as out, log.with_suffix(".err").open("w") as err:
+        proc = subprocess.Popen(
+            argv, stdout=out, stderr=err, cwd=cwd, env=os.environ | wakecheck.ENV
+        )
+    return proc, log
+
+
+def finish(proc: subprocess.Popen, log: Path, now: datetime) -> dict[str, Any]:
+    """Wait for a background run and give its answer, {"done": bool, "said": str}."""
+    entry = {"at": now.isoformat(timespec="seconds"), "model": "opus", "kind": log.stem}
+    try:
+        proc.wait(timeout=900)
+        out = wakecheck.answer(log.read_text(), log.with_suffix(".err").read_text())
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out = None
+        said = "timed out after 15 minutes"
+    except (OSError, wakecheck.CheckError) as exc:
+        out = None
+        said = f"the run failed: {exc}"
+    if out is None:
+        wakecheck.record(entry | {"error": said})
+        return {"done": False, "said": said}
+    wakecheck.record(entry | {"cost_usd": out.get("total_cost_usd") or 0})
+    got = out["structured_output"]
+    return {"done": got.get("done") is True, "said": str(got.get("said") or "").strip()}

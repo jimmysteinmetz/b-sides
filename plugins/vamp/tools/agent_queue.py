@@ -18,7 +18,7 @@ import click
 # Allow imports from repo root
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib import closeout, countdown, park
+from lib import closeout, countdown, park, purgerun
 from lib.busybar.characters import display_name
 from lib.cmux import CmuxError, close_tab, jump, new_workspace
 from lib.handoff import (
@@ -347,18 +347,63 @@ def morning(now: datetime, width: int = 80) -> str:
 
 
 EXPIRY_WARN_DAYS = 7  # the next purge is a week away
-PURGE_KEYS = {
-    False: "Enter keep   d done   x drop   r resume   q stop",
-    True: "Enter drop   k keep   d done   r resume   q stop",  # kept through FLIP_AFTER purges
-}
-PURGE_ACTIONS = {"d": "done", "x": "dropped", "r": "resumed", "k": "kept", "q": "stop"}
+PAD = 12  # room for the longest label on a purge card, "Waiting on:"
+
+
+def purge_keys(item: dict, flipped: bool, project: str | None) -> dict[str, tuple[str, str | None]]:
+    """The keys a card takes: key -> (action, label, or None when not shown). An item kept
+    through park.FLIP_AFTER purges untouched is dropped by Enter; k and x work on every card.
+    A task can also be done, or ticketed in its topic's Jira project, in the background."""
+    keys = {
+        "\r": ("dropped", "Enter drop (not doing it)") if flipped else ("kept", "Enter keep"),
+        "k": ("kept", "k keep" if flipped else None),
+        "d": ("done", "d done (handled)"),
+        "x": ("dropped", None if flipped else "x drop (not doing it)"),
+        "r": ("resumed", "r resume"),
+    }
+    if item["kind"] == "task":
+        keys["g"] = ("started", "g do it (background)")
+        if project:
+            keys["t"] = ("ticketed", f"t ticket in {project}")
+    keys["q"] = ("stop", "q stop")
+    return keys
+
+
+def group_lines(topic: str | None, count: int, head: dict | None, width: int) -> list[str]:
+    """The header over a topic's items: what its session set out to do, what it was waiting
+    on and when it was last worked, so the tasks under it read in context."""
+    rule = f"━━ {topic or 'No topic'}  ({count} item{'s' * (count != 1)})"
+    lines = [click.style(rule, bold=True)]
+    if head is None:
+        return lines
+    worked = []
+    if head.get("last_active"):
+        at = datetime.fromisoformat(head["last_active"]).astimezone()
+        worked.append(f"{at:%a %b} {at.day}")
+    worked.append(head.get("project"))
+    if head.get("outcome"):
+        worked.append(f"session closed as {head['outcome']} {head['closed'][5:10]}")
+    fields = (
+        ("Goal", purgerun.goal(head)),
+        ("Waiting on", head.get("wake")),
+        ("Worked", ", ".join(w for w in worked if w)),
+    )
+    return lines + _fields(fields, width, PAD)
 
 
 def purge_lines(
-    n: int, total: int, item: dict, now: datetime, width: int, like: dict | None
+    n: int,
+    total: int,
+    item: dict,
+    now: datetime,
+    width: int,
+    like: dict | None,
+    news: dict | None = None,
+    shown_wake: str | None = None,
 ) -> list[str]:
-    """One item in the purge: its numbered row and line, then what helps decide on it."""
-    lines = [f"{n}/{total}  {item['id']:<12}{item['tier']:<9}{item.get('title') or ''}".rstrip()]
+    """One item in the purge: its numbered row and line, then what helps decide on it: the
+    scan's news first. What the topic header already says (`shown_wake`) is not repeated."""
+    lines = [f"{n}/{total}  {item['id']:<12}{item['tier']:<9}{item['kind']}"]
     lines.append(f"   {item['line']}")
     context = None
     if item["kind"] == "session":
@@ -373,29 +418,30 @@ def purge_lines(
     if kept:
         parked += f", kept through {kept} purge{'s' * (kept != 1)} untouched"
     due = item.get("due") and due_label(date.fromisoformat(item["due"]), now.date())
+    finished = news and news.get("status") == "finished"
     fields = (
+        ("Now", news and ("Looks finished: " if finished else "") + str(news.get("now") or "")),
         ("Why", item.get("fact")),
         ("Due", due),
         ("Detail", item.get("detail")),
-        ("Wake", item.get("wake")),
+        ("Waiting on", item.get("wake") if item.get("wake") != shown_wake else None),
         ("Context", context),
         ("Like", like and f"{like['id']}, {like['line']} (drop one to merge them)"),
         ("Age", parked[0].upper() + parked[1:]),
     )
-    return lines + _fields(fields, width, 9)
+    return lines + _fields(fields, width, PAD)
 
 
-def _purge_key(flipped: bool) -> str:
-    """The action for the next key pressed; Enter drops an item kept through enough purges."""
+def _purge_key(keys: dict[str, tuple[str, str | None]]) -> str:
+    """The action for the next key pressed that this card takes."""
     while True:
         try:
             key = click.getchar().lower()
         except (KeyboardInterrupt, EOFError):
             return "stop"
-        if key in ("\r", "\n"):
-            return "dropped" if flipped else "kept"
-        if key in PURGE_ACTIONS:
-            return PURGE_ACTIONS[key]
+        key = "\r" if key == "\n" else key
+        if key in keys:
+            return keys[key][0]
 
 
 def _resume_behind(item: dict, tabs: dict) -> bool:
@@ -414,26 +460,57 @@ def _resume_behind(item: dict, tabs: dict) -> bool:
     return True
 
 
+def _run_context(topic: str | None, head: dict | None, news: dict | None) -> str:
+    """What a background run is told about where its task came from."""
+    head = head or {}
+    parts = [
+        topic and f"Topic: {topic}",
+        purgerun.goal(head) and f"The session it came from set out to: {purgerun.goal(head)}",
+        head.get("wake") and f"That session was waiting on: {head['wake']}",
+        news and news.get("now") and f"News found today: {news['now']}",
+    ]
+    return "\n".join(p for p in parts if p)
+
+
 def purge() -> None:
-    """Walk the park list, one key per item: keep, done, drop or resume. An item kept through
-    park.FLIP_AFTER purges untouched is dropped by Enter; `k` still keeps it."""
+    """Walk the park list by topic, one key per item: keep, done, drop, resume, or for a task,
+    do it or ticket it in the background. A scan for news on every item comes first."""
     if not sys.stdin.isatty():
         raise click.ClickException("The purge reads single keys: run it in a terminal.")
     items = sorted(
         park.load(), key=lambda i: (i.get("title") or "", i["kind"] != "session", i["created"])
     )
-    left, tabs, tally = list(items), open_tabs(), Counter()
+    left, tabs, tally, runs = list(items), open_tabs(), Counter(), []
     width = shutil.get_terminal_size().columns
     click.echo(f"PURGE   {len(items)} parked items, grouped by topic.")
     if tally_lines := park.wake_tally(park.last_purge()):
         click.echo("Wakes since the last purge: " + "; ".join(tally_lines) + ".")
+    news: dict[str, dict] = {}
+    if items:
+        click.echo("Checking Jira, Slack and Gmail for news on each item: a few minutes, ^C skips.")
+        try:
+            news, said = purgerun.scan(items, datetime.now().astimezone())
+        except KeyboardInterrupt:
+            said = "Scan skipped."
+        click.echo(said)
+    topic: object = object()  # no topic yet; a title can be None
     for n, item in enumerate(items, 1):
         now = datetime.now().astimezone()
+        if item.get("title") != topic:
+            topic = item.get("title")
+            group = [i for i in items if i.get("title") == topic]
+            # Sessions sort first, so this is the topic's session, or the one its tasks came from.
+            head = park.parked_session(group[0]["session"], items)
+            project = purgerun.jira_project(group + [head] if head else group)
+            click.echo("\n\n" + "\n".join(group_lines(item.get("title"), len(group), head, width)))
         like = park.near_duplicate(item, left)
-        click.echo("\n" + "\n".join(purge_lines(n, len(items), item, now, width, like)))
-        flipped = item.get("purges", 0) >= park.FLIP_AFTER
-        click.echo("   " + PURGE_KEYS[flipped])
-        action = _purge_key(flipped)
+        lines = purge_lines(
+            n, len(items), item, now, width, like, news.get(item["id"]), head and head.get("wake")
+        )
+        click.echo("\n" + "\n".join(lines))
+        keys = purge_keys(item, item.get("purges", 0) >= park.FLIP_AFTER, project)
+        click.echo("   " + "   ".join(label for _, label in keys.values() if label))
+        action = _purge_key(keys)
         if action == "stop":
             break
         # A park running meanwhile may have replaced this item; never write over it. Write over
@@ -441,6 +518,13 @@ def purge() -> None:
         fresh = park.find(item["id"]) or {}
         if fresh.get("created") != item["created"]:
             click.echo("   Changed since the purge began; left as it is.")
+            continue
+        if action in ("started", "ticketed"):
+            context = _run_context(item.get("title"), head, news.get(item["id"]))
+            ticket_in = project if action == "ticketed" else None
+            runs.append((item, action, *purgerun.start(item, context, ticket_in)))
+            click.echo("   Started in the background; the result comes at the end.")
+            tally["started in the background"] += 1
             continue
         if action in ("done", "dropped"):
             park.done(fresh, now, outcome=action)
@@ -456,6 +540,16 @@ def purge() -> None:
     park.mark_purged(datetime.now().astimezone())
     summary = ", ".join(f"{count} {action}" for action, count in tally.items()) or "nothing changed"
     click.echo(f"\nPurged {sum(tally.values())} of {len(items)}: {summary}.")
+    if runs:
+        click.echo(f"Waiting on {len(runs)} background run{'s' * (len(runs) != 1)}…")
+    for item, action, proc, log in runs:
+        now = datetime.now().astimezone()
+        got = purgerun.finish(proc, log, now)
+        fresh = park.find(item["id"]) or {}
+        if got["done"] and fresh.get("created") == item["created"]:
+            park.done(fresh, now, outcome="done" if action == "started" else action)
+        said = got["said"] or "no answer"
+        click.echo(f"  {item['id']}: " + (said if got["done"] else f"not done, kept: {said}"))
 
 
 @click.command()

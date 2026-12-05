@@ -344,6 +344,23 @@ def done(
     (folder / f"{item['id']}.json").unlink(missing_ok=True)
 
 
+def parked_session(
+    session_id: str, items: list[dict[str, Any]], folder: Path = FOLDER
+) -> dict[str, Any] | None:
+    """The parked session a task came from: on the list, else in done/ once it was closed."""
+    for item in items:
+        if item["kind"] == "session" and item["session"] == session_id:
+            return item
+    for path in sorted((folder / "done").glob("*.json"), reverse=True):
+        try:
+            closed = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if closed.get("kind") == "session" and closed.get("session") == session_id:
+            return closed
+    return None
+
+
 # The purge (decision P8): a weekly walk of the list, cued on the Bar on Fridays.
 PURGE_FILE = Path.home() / ".busybar" / "purge.json"
 FLIP_AFTER = 2  # purges an item survives untouched before Enter drops it rather than keeps it

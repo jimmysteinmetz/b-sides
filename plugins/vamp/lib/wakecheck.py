@@ -108,7 +108,8 @@ def last_opus(log: Path | None = None) -> datetime | None:
         return None
     for line in reversed(lines):
         entry = json.loads(line)
-        if entry.get("model") == "opus" and not entry.get("error"):
+        # A purge's runs (`kind`) are Opus too, but are not the scheduled review.
+        if entry.get("model") == "opus" and not entry.get("error") and not entry.get("kind"):
             return datetime.fromisoformat(entry["at"])
     return None
 
@@ -211,9 +212,18 @@ Items:
 """
 
 
-def command(text: str, model: str) -> list[str]:
-    """The headless run: no settings files, no built-in tools but ToolSearch, and only the
-    read-only connector calls allowed; anything else is refused without asking."""
+def command(
+    text: str,
+    model: str,
+    tools: tuple[str, ...] = CHECK_TOOLS,
+    schema: dict[str, Any] = SCHEMA,
+    budget: float | None = None,
+    builtin: str = "ToolSearch",
+    deny: tuple[str, ...] = (),
+) -> list[str]:
+    """The headless run: no settings files, only the `builtin` tools, and only `tools`
+    allowed (the read-only connector calls, for a check); anything else is refused without
+    asking, and `deny` is refused even where `tools` would allow it."""
     return [
         "claude",
         "-p",
@@ -223,18 +233,18 @@ def command(text: str, model: str) -> list[str]:
         "--no-session-persistence",
         "--restricted",
         "--tools",
-        "ToolSearch",
+        builtin,
         "--permission-mode",
         "dontAsk",
         "--allowedTools",
-        ",".join(CHECK_TOOLS),
+        ",".join(tools),
         "--output-format",
         "json",
         "--json-schema",
-        json.dumps(SCHEMA),
+        json.dumps(schema),
         "--max-budget-usd",
-        str(BUDGET_USD[model]),
-    ]
+        str(budget or BUDGET_USD[model]),
+    ] + (["--disallowedTools", ",".join(deny)] if deny else [])
 
 
 def run(text: str, model: str) -> dict[str, Any]:
@@ -243,7 +253,7 @@ def run(text: str, model: str) -> dict[str, Any]:
     never taken for "nothing new"."""
     spent = 0.0
     for _ in range(2):
-        out = _run_once(text, model)
+        out = run_once(command(text, model))
         spent += out.get("total_cost_usd") or 0
         answer = out["structured_output"]
         if any(i.get("seen") for i in answer.get("items") or []):
@@ -252,25 +262,35 @@ def run(text: str, model: str) -> dict[str, Any]:
     raise CheckError(f"the check read no thread (unreadable: {unread})")
 
 
-def _run_once(text: str, model: str) -> dict[str, Any]:
+# The connectors attach in the background, and a run that starts before they do often answers
+# without reading (2 of 6 Haiku runs read on 2026-12-03; 8 of 8 when it waits). The other keeps
+# cmux's claude wrapper, if it is on PATH, off his tabs.
+ENV = {"MCP_CONNECTION_NONBLOCKING": "false", "CMUX_CLAUDE_HOOKS_DISABLED": "1"}
+
+
+def run_once(argv: list[str]) -> dict[str, Any]:
     try:
         proc = subprocess.run(
-            command(text, model),
+            argv,
             capture_output=True,
             text=True,
             timeout=900,
             cwd=Path.home() / ".busybar",
-            # The connectors attach in the background, and a run that starts before they do
-            # often answers without reading (2 of 6 Haiku runs read on 2026-12-03; 8 of 8 when
-            # it waits). The other keeps cmux's claude wrapper, if it is on PATH, off his tabs.
-            env=os.environ
-            | {"MCP_CONNECTION_NONBLOCKING": "false", "CMUX_CLAUDE_HOOKS_DISABLED": "1"},
+            env=os.environ | ENV,
         )
-        out = json.loads(proc.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CheckError(f"the check did not run: {exc}") from exc
+    return answer(proc.stdout, proc.stderr)
+
+
+def answer(stdout: str, stderr: str = "") -> dict[str, Any]:
+    """A headless run's output, or CheckError when it holds no usable answer."""
+    try:
+        out = json.loads(stdout)
+    except ValueError as exc:
         raise CheckError(f"the check did not run: {exc}") from exc
     if out.get("is_error") or not isinstance(out.get("structured_output"), dict):
-        raise CheckError(str(out.get("result") or out.get("subtype") or proc.stderr)[:300])
+        raise CheckError(str(out.get("result") or out.get("subtype") or stderr)[:300])
     return out
 
 

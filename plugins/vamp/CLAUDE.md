@@ -144,11 +144,24 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   text as the prompt rather than `/vamp park`. `CMUX_CLAUDE_HOOKS_DISABLED=1` keeps cmux's claude
   wrapper from tying that copy to the close-out's own tab. Its output goes to
   `~/.busybar/park/runs/<session>.log`.
-- `vamp purge` walks the park list, one key per item (decision P8): Enter keeps and counts
-  one more purge survived (`purges`), `d` done, `x` drop (both move the item to `park/done/`
-  with an `outcome`), `r` opens it in a new workspace behind the purge. After two purges kept
-  untouched, Enter drops and `k` keeps. A parked session whose transcript Claude Code deletes
-  within a week (`cleanupPeriodDays`, 30 by default, from the file's last change) says so.
+- `vamp purge` walks the park list by topic, one key per item (decision P8): Enter keeps and
+  counts one more purge survived (`purges`), `d` done (handled), `x` drop (not doing it; both
+  move the item to `park/done/`, differing only in `outcome`), `r` opens it in a new workspace
+  behind the purge. After two purges kept untouched, Enter drops and `k` keeps. A parked
+  session whose transcript Claude Code deletes within a week (`cleanupPeriodDays`, 30 by
+  default, from the file's last change) says so. Each topic gets a header with its session's
+  goal (the brief's first line), what it waited on and when it was last worked, read from
+  `park/done/` when the session is already closed. Extended 2026-12-04 at his ask
+  (`lib/purgerun.py`): first a headless Opus scan reads Jira, Slack and Gmail for news on
+  every item (`SCAN_TOOLS`: the wake checks' reads plus three searches) and each card shows it
+  as `Now:`; on a task, `g` does it and `t` opens its ticket in the topic's Jira project (shown
+  only when the topic names a ticket), each as a background `claude -p` (`DO_TOOLS`, `DO_DENY`)
+  whose answer, at the end of the purge, moves the item to `park/done/` (`done` or `ticketed`)
+  or leaves it with the reason. Both tool lists are the owner's to approve before any change.
+  `DO_DENY` is load-bearing: with the allow rule alone, a forced `git worktree remove` ran.
+  The runs log cost to `checks.jsonl` with a `kind`, which keeps them from counting as the
+  scheduled Opus review. Their output is in `park/runs/`. Tests never start a real run
+  (`tests/conftest.py`).
 - Wakes (decisions P9-P12) sit on a park item as `woke` until he clears them; checks only add.
   `vamp wake <name> --trigger reply|only-you|blocked|fyi --why ... [--from] [--thread]` is how
   anything puts one there, and is the interface for the wake checks (plan step 5). The daemon

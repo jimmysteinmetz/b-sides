@@ -228,7 +228,7 @@ def test_a_run_that_read_nothing_goes_once_more(monkeypatch: pytest.MonkeyPatch)
     answers = iter([blind, read, blind, blind])
     monkeypatch.setattr(
         wakecheck,
-        "_run_once",
+        "run_once",
         lambda *_: {"structured_output": next(answers), "total_cost_usd": 0.001},
     )
     out = wakecheck.run("x", "haiku")

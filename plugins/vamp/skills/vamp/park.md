@@ -79,7 +79,7 @@ nobody to answer; the steps below say what changes.
 Urgency rests on facts. A Soon item carries the fact in `fact` ("Casey asked for it by
 Friday"); without one, the item is `week`. A stated deadline goes in `due` as YYYY-MM-DD. A task
 that is really a ticket for the team starts its line with `ticket?: ` so Jimmy decides at the
-purge; the park list never writes to Jira.
+purge, where `t` opens it in the team's Jira project; parking itself never writes to Jira.
 
 ## Record format
 

@@ -15,7 +15,7 @@ from click.testing import CliRunner
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from lib import closeout, countdown, park
+from lib import closeout, countdown, park, purgerun
 from lib.cmux import CmuxError
 from lib.handoff import Card
 from tools import agent_queue
@@ -471,8 +471,9 @@ def test_purge_keeps_finishes_drops_resumes_and_flips_enter_after_two_purges(
         park.save(item, folder)
     load = park.load
     monkeypatch.setattr(park, "load", lambda *_: load(folder))  # find() reaches it too
-    for name in ("save", "done"):
+    for name in ("save", "done", "parked_session"):
         monkeypatch.setattr(park, name, functools.partial(getattr(park, name), folder=folder))
+    monkeypatch.setattr(purgerun, "scan", lambda *_: ({}, "Scanned 0 of 5."))
     purged = tmp_path / "purge.json"
     monkeypatch.setattr(park, "mark_purged", functools.partial(park.mark_purged, path=purged))
     monkeypatch.setattr(park, "expires_in", lambda *_: 3)
@@ -499,6 +500,83 @@ def test_purge_keeps_finishes_drops_resumes_and_flips_enter_after_two_purges(
     assert out.count("Enter drop") == 2 and "expires in 3 days" in out
     assert "Purged 5 of 5: 1 resumed, 2 kept, 1 dropped, 1 done." in out
     assert park.last_purge(purged) is not None
+
+
+def test_purge_heads_each_topic_shows_news_and_does_tasks_in_the_background(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "park"
+    folder.mkdir()
+    session = _parked("eps", "Toy pipeline; waits on Sam", 1, kind="session") | {
+        "brief": "Goal: build the toy pipeline\nmore",
+        "wake": "Sam sends the toy credentials",
+        "tags": ["toy", "TOY-7"],
+    }
+    closed = _parked("rho", "Toy report", 2, kind="session") | {
+        "title": "Toy report",
+        "brief": "Goal: ship the toy report",
+        "wake": "Ann reviews it",
+        "threads": ["jira:REP-3"],
+        "outcome": "done",
+        "closed": "2026-01-05T10:00:00+00:00",
+    }
+    items = [
+        session,
+        _parked("alpha", "Move TOY-9 to Done", 3) | {"session": "session-eps"},
+        _parked("zeta", "ticket?: toy report export", 4) | {"title": "Toy report"},
+        _parked("omega", "A loose toy idea", 5) | {"title": "Loose"},
+    ]
+    items[2]["session"] = "session-rho"
+    for item in items:
+        park.save(item, folder)
+    park.done(closed, datetime(2026, 1, 5, tzinfo=UTC), folder)
+    load = park.load
+    monkeypatch.setattr(park, "load", lambda *_: load(folder))
+    for name in ("save", "done", "parked_session"):
+        monkeypatch.setattr(park, name, functools.partial(getattr(park, name), folder=folder))
+    monkeypatch.setattr(park, "mark_purged", lambda *_: None)
+    monkeypatch.setattr(park, "expires_in", lambda *_: 20)
+    monkeypatch.setattr(park, "wake_tally", lambda since: [])
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(agent_queue, "open_tabs", dict)
+    news = {"alpha": {"id": "alpha", "status": "finished", "now": "TOY-9 Done 01-04 (Jira)"}}
+    monkeypatch.setattr(purgerun, "scan", lambda *_: (news, "Scanned 4 of 4: 1 with news."))
+    started: dict[str, tuple] = {}
+
+    def start(item: dict, context: str, project: str | None) -> tuple:
+        started[item["id"]] = (context, project)
+        return item["id"], tmp_path / "log"
+
+    answers = {"alpha": (True, "moved TOY-9 to Done"), "zeta": (False, "no Jira access")}
+    monkeypatch.setattr(purgerun, "start", start)
+    monkeypatch.setattr(
+        purgerun, "finish", lambda proc, *_: dict(zip(("done", "said"), answers[proc]))
+    )
+    # Topics sort by title: Loose (omega, no Jira project, so t is ignored), Toy report (zeta),
+    # then Toy work (eps, then alpha).
+    keys = iter("t\rt\rg")
+    monkeypatch.setattr(agent_queue.click, "getchar", lambda: next(keys))
+
+    agent_queue.purge()
+
+    out = click.unstyle(capsys.readouterr().out)
+    assert "━━ Toy work  (2 items)" in out and "━━ Loose  (1 item)" in out
+    assert "Goal:       build the toy pipeline" in out
+    assert out.count("Sam sends the toy credentials") == 1  # in the header, not on its card
+    assert "Waiting on: Ann reviews it" in out  # from the closed session in done/
+    assert "session closed as done 01-05" in out
+    assert "Now:        Looks finished: TOY-9 Done 01-04 (Jira)" in out
+    assert out.count("t ticket in TOY") == 1 and out.count("t ticket in REP") == 1
+    assert out.count("g do it") == 3  # tasks only
+    assert started["alpha"][1] is None and started["zeta"][1] == "REP"
+    assert "That session was waiting on: Sam sends the toy credentials" in started["alpha"][0]
+    assert "News found today: TOY-9 Done 01-04 (Jira)" in started["alpha"][0]
+    assert "alpha: moved TOY-9 to Done" in out
+    assert "zeta: not done, kept: no Jira access" in out
+    assert "Purged 4 of 4: 2 kept, 2 started in the background." in out
+    assert {i["id"] for i in park.load()} == {"eps", "zeta", "omega"}
+    outcomes = [json.loads(p.read_text())["outcome"] for p in folder.glob("done/*-alpha.json")]
+    assert outcomes == ["done"]
 
 
 def test_purge_needs_a_terminal() -> None:
