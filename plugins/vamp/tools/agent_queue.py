@@ -498,13 +498,14 @@ def purge() -> None:
     topic: object = object()  # no topic yet; a title can be None
     for n, item in enumerate(items, 1):
         now = datetime.now().astimezone()
+        click.echo("\n" + "#" * width)  # above the topic header too, so it reads with its items
         if item.get("title") != topic:
             topic = item.get("title")
             group = [i for i in items if i.get("title") == topic]
             # Sessions sort first, so this is the topic's session, or the one its tasks came from.
             head = park.parked_session(group[0]["session"], items)
             project = purgerun.jira_project(group + [head] if head else group)
-            click.echo("\n\n" + "\n".join(group_lines(item.get("title"), len(group), head, width)))
+            click.echo("\n".join(group_lines(item.get("title"), len(group), head, width)))
         like = park.near_duplicate(item, left)
         lines = purge_lines(
             n, len(items), item, now, width, like, news.get(item["id"]), head and head.get("wake")

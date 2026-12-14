@@ -567,6 +567,8 @@ def test_purge_heads_each_topic_shows_news_and_does_tasks_in_the_background(
 
     out = click.unstyle(capsys.readouterr().out)
     assert "━━ Toy work  (2 items)" in out and "━━ Loose  (1 item)" in out
+    assert out.count("\n" + "#" * 20) == 4  # one rule above each card, the header under it
+    assert "#\n━━ Loose" in out
     assert "Goal:       build the toy pipeline" in out
     assert out.count("Sam sends the toy credentials") == 1  # in the header, not on its card
     assert "Waiting on: Ann reviews it" in out  # from the closed session in done/
