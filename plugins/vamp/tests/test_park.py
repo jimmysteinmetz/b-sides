@@ -280,6 +280,47 @@ def test_find_and_done(transcript: Path, tmp_path: Path) -> None:
     assert (folder / "done" / "20260105170000-crab.json").exists()
 
 
+def test_archive_frees_the_name_until_unarchived(
+    transcript: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, found, log = tmp_path / "park", park.facts(SID, transcript), tmp_path / "wakes.jsonl"
+    words = {"crab", "owl", "yak"}
+    monkeypatch.setattr(park, "NAMES", tuple(sorted(words)))
+    session, task = park.record(
+        {"session": SESSION, "tasks": [{"line": "rename the toy column", "tier": "week"}]},
+        found,
+        NOW,
+        folder,
+    )
+    woke = {"at": NOW.isoformat(), "trigger": "reply", "why": "Robin replied"}
+    # Filed under the one word in use neither on the list nor in the archive.
+    shelf = park.archive({**task, "woke": woke, "purges": 2}, NOW, folder, log)
+    assert shelf == (words - {session["id"], task["id"]}).pop()
+    assert park.archive(session, NOW, folder, log) == task["id"]
+    assert park.load(folder) == []
+    shelved = {i["id"]: i for i in park.load(folder / park.ARCHIVE)}
+    assert shelved[shelf]["line"] == "rename the toy column" and "woke" not in shelved[shelf]
+    assert shelved[shelf]["archived"] == NOW.isoformat()
+    assert json.loads(log.read_text())["outcome"] == "archived"
+    assert park.parked_session(SID, [], folder)["line"] == session["line"]  # heads its tasks
+    # Every name is back in the pool.
+    three = [{"line": f"toy {n}", "tier": "week"} for n in range(3)]
+    assert {i["id"] for i in park.record({"tasks": three}, found, NOW, folder)} == words
+    monkeypatch.setattr(park, "FOLDER", folder)
+    listed = CliRunner().invoke(park_cli.cli, ["archived"]).output
+    assert "Toy pipeline" in listed and shelf in listed and "vamp unarchive" in listed
+    assert CliRunner().invoke(park_cli.cli, ["unarchive", "zzzz"]).exit_code == 1
+    # The list has its word now, so it comes back under another.
+    back = CliRunner().invoke(park_cli.cli, ["unarchive", shelf]).output
+    restored = next(i for i in park.load(folder) if i["line"] == "rename the toy column")
+    assert restored["id"].endswith("2") and back.startswith(f"Back on the list as {restored['id']}")
+    assert restored["purges"] == 0 and "archived" not in restored
+    # Parking the archived session again replaces it, as it would on the list.
+    park.record({"session": SESSION}, found, NOW, folder)
+    assert CliRunner().invoke(park_cli.cli, ["archived"]).output == "Nothing is archived.\n"
+    assert sum(i["kind"] == "session" for i in park.load(folder)) == 1
+
+
 def test_launch_resumes_a_session_or_starts_fresh_from_what_was_parked(
     transcript: Path, tmp_path: Path
 ) -> None:

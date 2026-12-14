@@ -353,12 +353,14 @@ PAD = 12  # room for the longest label on a purge card, "Waiting on:"
 def purge_keys(item: dict, flipped: bool, project: str | None) -> dict[str, tuple[str, str | None]]:
     """The keys a card takes: key -> (action, label, or None when not shown). An item kept
     through park.FLIP_AFTER purges untouched is dropped by Enter; k and x work on every card.
-    A task can also be done, or ticketed in its topic's Jira project, in the background."""
+    Archive puts one away for later, off the list. A task can also be done, or ticketed in its
+    topic's Jira project, in the background."""
     keys = {
         "\r": ("dropped", "Enter drop (not doing it)") if flipped else ("kept", "Enter keep"),
         "k": ("kept", "k keep" if flipped else None),
         "d": ("done", "d done (handled)"),
         "x": ("dropped", None if flipped else "x drop (not doing it)"),
+        "a": ("archived", "a archive (maybe later)"),
         "r": ("resumed", "r resume"),
     }
     if item["kind"] == "task":
@@ -473,8 +475,8 @@ def _run_context(topic: str | None, head: dict | None, news: dict | None) -> str
 
 
 def purge() -> None:
-    """Walk the park list by topic, one key per item: keep, done, drop, resume, or for a task,
-    do it or ticket it in the background. A scan for news on every item comes first."""
+    """Walk the park list by topic, one key per item: keep, done, drop, archive, resume, or for
+    a task, do it or ticket it in the background. A scan for news on every item comes first."""
     if not sys.stdin.isatty():
         raise click.ClickException("The purge reads single keys: run it in a terminal.")
     items = sorted(
@@ -529,6 +531,9 @@ def purge() -> None:
         if action in ("done", "dropped"):
             park.done(fresh, now, outcome=action)
             left.remove(item)
+        elif action == "archived":
+            park.archive(fresh, now)
+            left.remove(item)
         else:
             if action == "resumed" and not _resume_behind(item, tabs):
                 continue
@@ -540,6 +545,10 @@ def purge() -> None:
     park.mark_purged(datetime.now().astimezone())
     summary = ", ".join(f"{count} {action}" for action, count in tally.items()) or "nothing changed"
     click.echo(f"\nPurged {sum(tally.values())} of {len(items)}: {summary}.")
+    if tally["archived"]:
+        click.echo(
+            "`vamp archived` lists what is archived; `vamp unarchive <name>` brings one back."
+        )
     if runs:
         click.echo(f"Waiting on {len(runs)} background run{'s' * (len(runs) != 1)}…")
     for item, action, proc, log in runs:

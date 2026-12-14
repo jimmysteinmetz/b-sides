@@ -298,6 +298,10 @@ def record(
     folder.mkdir(parents=True, exist_ok=True)
     if parked is not None and old:
         (folder / f"{old['id']}.json").unlink(missing_ok=True)
+    if parked is not None:  # parking an archived session again replaces it, as on the list
+        for shelved in load(folder / ARCHIVE):
+            if shelved["kind"] == "session" and shelved["session"] == found["session"]:
+                (folder / ARCHIVE / f"{shelved['id']}.json").unlink(missing_ok=True)
     for item in items:
         save(item, folder)
     return items
@@ -344,14 +348,49 @@ def done(
     (folder / f"{item['id']}.json").unlink(missing_ok=True)
 
 
+ARCHIVE = "archive"  # a folder in the list's: load() reads only the list's own files
+
+
+def archive(
+    item: dict[str, Any], now: datetime, folder: Path = FOLDER, log: Path | None = None
+) -> str:
+    """Put an item away for later: off the list, and so off the purge, the Bar and the wake
+    checks, kept whole in archive/ until `unarchive`. Its name goes back to the pool and it is
+    filed under a word in use neither there nor on the list, which is returned. A wake still
+    on it is logged as archived."""
+    if item.get("woke"):
+        _log_wake(item, "archived", now, log or WAKE_LOG)
+    (folder / ARCHIVE).mkdir(parents=True, exist_ok=True)
+    word = _name({i["id"] for i in load(folder) + load(folder / ARCHIVE)})
+    kept = {k: v for k, v in item.items() if k != "woke"}
+    save(
+        kept | {"id": word, "archived": now.isoformat(timespec="seconds")}, folder=folder / ARCHIVE
+    )
+    (folder / f"{item['id']}.json").unlink(missing_ok=True)
+    return word
+
+
+def unarchive(item: dict[str, Any], folder: Path = FOLDER) -> dict[str, Any]:
+    """Put an archived item back on the list, its purge count starting over. It keeps its
+    archive word as its name unless an item on the list has it."""
+    taken = {i["id"] for i in load(folder)}
+    back = {k: v for k, v in item.items() if k != "archived"} | {"purges": 0}
+    back["id"] = item["id"] if item["id"] not in taken else _name(taken)
+    save(back, folder=folder)
+    (folder / ARCHIVE / f"{item['id']}.json").unlink(missing_ok=True)
+    return back
+
+
 def parked_session(
     session_id: str, items: list[dict[str, Any]], folder: Path = FOLDER
 ) -> dict[str, Any] | None:
-    """The parked session a task came from: on the list, else in done/ once it was closed."""
+    """The parked session a task came from: on the list, else archived, else in done/ once it
+    was closed."""
     for item in items:
         if item["kind"] == "session" and item["session"] == session_id:
             return item
-    for path in sorted((folder / "done").glob("*.json"), reverse=True):
+    closed = sorted((folder / "done").glob("*.json"), reverse=True)
+    for path in [*(folder / ARCHIVE).glob("*.json"), *closed]:
         try:
             closed = json.loads(path.read_text())
         except (OSError, ValueError):

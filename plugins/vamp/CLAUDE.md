@@ -17,8 +17,8 @@ Progress sections before changing behaviour or picking up an unfinished phase.
 ## Working here
 
 - One command, `vamp` (`tools/vamp.py`), mounts every user verb of `queue`, `park` and `bar`
-  (eod, morning, brief, purge, list, show, open, resume, done, goal, sweep, focus, cancel,
-  line); plumbing (facts, record, search, wake, check, daemon, calendar-login, preview, panel,
+  (eod, morning, brief, purge, list, show, open, resume, done, archived, unarchive, goal,
+  sweep, focus, cancel, line); plumbing (facts, record, search, wake, check, daemon, calendar-login, preview, panel,
   push) is hidden from `--help`. The `/vamp` skill (`skills/vamp/SKILL.md`; `~/.claude/skills/vamp` links here) takes the
   same verbs in Claude. `queue`, `park`, `bar`, `/park` and `/park-find` are aliases until the
   2026-12-16 retro; then drop them from `pyproject.toml` and `~/.claude/skills`. New verbs go
@@ -146,8 +146,12 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   `~/.busybar/park/runs/<session>.log`.
 - `vamp purge` walks the park list by topic, one key per item (decision P8): Enter keeps and
   counts one more purge survived (`purges`), `d` done (handled), `x` drop (not doing it; both
-  move the item to `park/done/`, differing only in `outcome`), `r` opens it in a new workspace
-  behind the purge. After two purges kept untouched, Enter drops and `k` keeps. A parked
+  move the item to `park/done/`, differing only in `outcome`), `a` archive (maybe later: the
+  whole item moves to `park/archive/`, which `load()` never reads, so it leaves the list, the
+  Bar and the wake checks until `vamp unarchive <name>`; `vamp archived` lists them; an archived
+  item's name goes back to the pool and it is filed under a fresh word, which `unarchive`
+  keeps unless the list has it; parking an archived session again replaces it; his asks,
+  2026-12-14), `r` opens it in a new workspace behind the purge. After two purges kept untouched, Enter drops and `k` keeps. A parked
   session whose transcript Claude Code deletes within a week (`cleanupPeriodDays`, 30 by
   default, from the file's last change) says so. Each topic gets a header with its session's
   goal (the brief's first line), what it waited on and when it was last worked, read from

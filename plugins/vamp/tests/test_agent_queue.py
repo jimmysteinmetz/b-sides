@@ -455,7 +455,7 @@ def _parked(name: str, line: str, n: int, purges: int = 0, kind: str = "task") -
     }
 
 
-def test_purge_keeps_finishes_drops_resumes_and_flips_enter_after_two_purges(
+def test_purge_keeps_finishes_drops_archives_resumes_and_flips_enter_after_two_purges(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = tmp_path / "park"
@@ -466,12 +466,13 @@ def test_purge_keeps_finishes_drops_resumes_and_flips_enter_after_two_purges(
         _parked("gamma", "Close the toy ticket", 3),
         _parked("delta", "An old toy idea", 4, purges=2),
         _parked("eps", "Pick the toy pipeline back up", 5, purges=1, kind="session"),
+        _parked("zeta", "A toy idea for later", 6),
     ]
     for item in items:
         park.save(item, folder)
     load = park.load
     monkeypatch.setattr(park, "load", lambda *_: load(folder))  # find() reaches it too
-    for name in ("save", "done", "parked_session"):
+    for name in ("save", "done", "archive", "parked_session"):
         monkeypatch.setattr(park, name, functools.partial(getattr(park, name), folder=folder))
     monkeypatch.setattr(purgerun, "scan", lambda *_: ({}, "Scanned 0 of 5."))
     purged = tmp_path / "purge.json"
@@ -483,7 +484,7 @@ def test_purge_keeps_finishes_drops_resumes_and_flips_enter_after_two_purges(
     monkeypatch.setattr(agent_queue, "launch", lambda *_, **__: (tmp_path, ["claude", "x"], None))
     opened: list[tuple] = []
     monkeypatch.setattr(agent_queue, "new_workspace", lambda *a, **kw: opened.append((a, kw)))
-    keys = iter("r\r\rdk")  # the session sorts first
+    keys = iter("r\r\rdka")  # the session sorts first
     monkeypatch.setattr(agent_queue.click, "getchar", lambda: next(keys))
 
     agent_queue.purge()
@@ -495,10 +496,12 @@ def test_purge_keeps_finishes_drops_resumes_and_flips_enter_after_two_purges(
         p.stem.split("-")[1]: json.loads(p.read_text())["outcome"] for p in folder.glob("done/*")
     }
     assert outcomes == {"beta": "dropped", "gamma": "done"}
+    assert [i["line"] for i in load(folder / park.ARCHIVE)] == ["A toy idea for later"]
+    assert "a archive (maybe later)" in out and "`vamp unarchive <name>`" in out
     assert opened == [((str(tmp_path), "claude x", "Toy work"), {"focus": False})]
     assert "Wakes since the last purge: reply: 2 opened; fyi: 1 dismissed." in out
     assert out.count("Enter drop") == 2 and "expires in 3 days" in out
-    assert "Purged 5 of 5: 1 resumed, 2 kept, 1 dropped, 1 done." in out
+    assert "Purged 6 of 6: 1 resumed, 2 kept, 1 dropped, 1 done, 1 archived." in out
     assert park.last_purge(purged) is not None
 
 
@@ -532,7 +535,7 @@ def test_purge_heads_each_topic_shows_news_and_does_tasks_in_the_background(
     park.done(closed, datetime(2026, 1, 5, tzinfo=UTC), folder)
     load = park.load
     monkeypatch.setattr(park, "load", lambda *_: load(folder))
-    for name in ("save", "done", "parked_session"):
+    for name in ("save", "done", "archive", "parked_session"):
         monkeypatch.setattr(park, name, functools.partial(getattr(park, name), folder=folder))
     monkeypatch.setattr(park, "mark_purged", lambda *_: None)
     monkeypatch.setattr(park, "expires_in", lambda *_: 20)

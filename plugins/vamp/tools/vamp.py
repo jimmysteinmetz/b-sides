@@ -45,7 +45,7 @@ def eod() -> None:
 
 @cli.command()
 def purge() -> None:
-    """Scan for news, then walk the park list: keep, done, drop, resume, do it, ticket."""
+    """Scan for news, then walk the park list: keep, done, drop, archive, resume, do it, ticket."""
     _terminal("purge")
     agent_queue.purge()
 
@@ -92,6 +92,8 @@ VERBS = [
     ("open", park.cli, "open"),
     ("resume", park.cli, "resume"),
     ("done", park.cli, "done"),
+    ("archived", park.cli, "archived"),
+    ("unarchive", park.cli, "unarchive"),
     ("goal", park.cli, "goal"),
     ("sweep", bar.cli, "sweep"),
     ("focus", bar.cli, "focus"),

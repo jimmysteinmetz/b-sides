@@ -380,6 +380,34 @@ def check_cmd(model: str | None, dry_run: bool) -> None:
     click.echo(f"{model} check of {entry['items']} items, ${entry['cost_usd'] or 0:.3f}.")
 
 
+@cli.command("archived")
+def archived_cmd() -> None:
+    """Show what the purge archived, which stays off the list until unarchived."""
+    items = park.load(park.FOLDER / park.ARCHIVE)
+    if not items:
+        click.echo("Nothing is archived.")
+        return
+    width = min(shutil.get_terminal_size((120, 24)).columns, 140)
+    now, title = datetime.now(UTC), object()
+    for item in sorted(items, key=lambda i: (i.get("title") or "", i["kind"] != "session")):
+        if item.get("title") != title:
+            title = item.get("title")
+            click.echo(click.style(title or "Loose tasks", bold=True, underline=True))
+        click.echo(_row(item, 2, width, now))
+    click.echo("`vamp unarchive <name>` puts one back on the list.")
+
+
+@cli.command("unarchive")
+@NAME
+def unarchive_cmd(name: str) -> None:
+    """Put an archived item back on the list."""
+    item = park.find(name, park.FOLDER / park.ARCHIVE)
+    if item is None:
+        raise click.ClickException(f"Nothing called {name} archived; `vamp archived` has names.")
+    back = park.unarchive(item, park.FOLDER)
+    click.echo(f"Back on the list as {back['id']}: {back['line']}")
+
+
 @cli.command("done")
 @NAME
 def done_cmd(name: str) -> None:
