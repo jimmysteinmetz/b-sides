@@ -550,6 +550,8 @@ def purge() -> None:
             park.done(fresh, now, outcome="done" if action == "started" else action)
         said = got["said"] or "no answer"
         click.echo(f"  {item['id']}: " + (said if got["done"] else f"not done, kept: {said}"))
+        for link in got["created"]:
+            click.echo(f"      {link}")
 
 
 @click.command()

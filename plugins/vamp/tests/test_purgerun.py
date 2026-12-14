@@ -74,7 +74,11 @@ def test_a_background_run_may_change_jira_and_worktrees_but_never_force_or_send(
     _, log = START(item, "Topic: Toy work", "TOY")
     argv = popened["argv"]
     assert log == tmp_path / "runs" / "ticket-alpha.json" and popened["cwd"] == tmp_path
+    assert popened["stdin"] == subprocess.DEVNULL
     assert "in project TOY" in argv[2] and "Topic: Toy work" in argv[2]
+    gone = tmp_path / "gone" / "deeper"
+    assert f"Folder: {tmp_path} ({gone} no longer exists, so a worktree" in argv[2]
+    assert 'goes in the sprint named "To Refine"' in argv[2] and "atlassianUserInfo" in argv[2]
     assert argv[argv.index("--tools") + 1] == "Bash,ToolSearch"
     allowed = argv[argv.index("--allowedTools") + 1].split(",")
     assert "Bash(git worktree remove:*)" in allowed
@@ -90,12 +94,12 @@ def test_finish_reads_the_answer_and_says_why_a_run_failed(tmp_path: Path) -> No
     log = tmp_path / "do-alpha.json"
     log.with_suffix(".err").write_text("")
     proc = SimpleNamespace(wait=lambda timeout: 0)
-    said = {"done": True, "said": "moved TOY-9 to Done"}
+    said = {"done": True, "said": "TOY-12 created", "created": ["https://jira.example/TOY-12"]}
     log.write_text(json.dumps({"structured_output": said, "total_cost_usd": 0.2}))
     assert purgerun.finish(proc, log, NOW) == said
     log.write_text(json.dumps({"is_error": True, "result": "budget spent"}))
     failed = purgerun.finish(proc, log, NOW)
-    assert failed == {"done": False, "said": "the run failed: budget spent"}
+    assert failed == {"done": False, "said": "the run failed: budget spent", "created": []}
 
     def hang(timeout: int) -> None:
         raise subprocess.TimeoutExpired("claude", timeout)
@@ -105,3 +109,18 @@ def test_finish_reads_the_answer_and_says_why_a_run_failed(tmp_path: Path) -> No
     assert purgerun.finish(slow, log, NOW)["said"] == "timed out after 15 minutes" and killed
     kinds = [json.loads(line)["kind"] for line in wakecheck.CHECKS_LOG.read_text().splitlines()]
     assert kinds == ["do-alpha"] * 3
+
+
+def test_a_worktree_task_runs_in_its_main_repo(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q", str(repo)], check=True)
+    subprocess.run([*git, "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    subprocess.run([*git, "-C", str(repo), "worktree", "add", "-q", "../wt"], check=True)
+    wt = tmp_path / "wt"
+    assert purgerun.run_dir(wt) == (
+        repo.resolve(),
+        f"{repo.resolve()} (the main repo of the worktree {wt})",
+    )
+    assert purgerun.run_dir(repo) == (repo, str(repo))
+    assert purgerun.run_dir(tmp_path) == (tmp_path, str(tmp_path))  # not a repo

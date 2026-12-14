@@ -272,6 +272,7 @@ def run_once(argv: list[str]) -> dict[str, Any]:
     try:
         proc = subprocess.run(
             argv,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=900,

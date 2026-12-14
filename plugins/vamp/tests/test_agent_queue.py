@@ -547,10 +547,13 @@ def test_purge_heads_each_topic_shows_news_and_does_tasks_in_the_background(
         started[item["id"]] = (context, project)
         return item["id"], tmp_path / "log"
 
-    answers = {"alpha": (True, "moved TOY-9 to Done"), "zeta": (False, "no Jira access")}
+    answers = {
+        "alpha": (True, "moved TOY-9 to Done", []),
+        "zeta": (True, "REP-12 created, in To Refine", ["https://jira.example/browse/REP-12"]),
+    }
     monkeypatch.setattr(purgerun, "start", start)
     monkeypatch.setattr(
-        purgerun, "finish", lambda proc, *_: dict(zip(("done", "said"), answers[proc]))
+        purgerun, "finish", lambda proc, *_: dict(zip(("done", "said", "created"), answers[proc]))
     )
     # Topics sort by title: Loose (omega, no Jira project, so t is ignored), Toy report (zeta),
     # then Toy work (eps, then alpha).
@@ -572,11 +575,14 @@ def test_purge_heads_each_topic_shows_news_and_does_tasks_in_the_background(
     assert "That session was waiting on: Sam sends the toy credentials" in started["alpha"][0]
     assert "News found today: TOY-9 Done 01-04 (Jira)" in started["alpha"][0]
     assert "alpha: moved TOY-9 to Done" in out
-    assert "zeta: not done, kept: no Jira access" in out
+    assert "zeta: REP-12 created, in To Refine\n      https://jira.example/browse/REP-12" in out
+    assert out.count("https://") == 1  # only tickets created get a link
     assert "Purged 4 of 4: 2 kept, 2 started in the background." in out
-    assert {i["id"] for i in park.load()} == {"eps", "zeta", "omega"}
-    outcomes = [json.loads(p.read_text())["outcome"] for p in folder.glob("done/*-alpha.json")]
-    assert outcomes == ["done"]
+    assert {i["id"] for i in park.load()} == {"eps", "omega"}
+    outcomes = {
+        p.stem.split("-")[1]: json.loads(p.read_text())["outcome"] for p in folder.glob("done/*")
+    }
+    assert outcomes == {"rho": "done", "alpha": "done", "zeta": "ticketed"}
 
 
 def test_purge_needs_a_terminal() -> None:

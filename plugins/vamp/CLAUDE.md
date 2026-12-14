@@ -157,7 +157,14 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   as `Now:`; on a task, `g` does it and `t` opens its ticket in the topic's Jira project (shown
   only when the topic names a ticket), each as a background `claude -p` (`DO_TOOLS`, `DO_DENY`)
   whose answer, at the end of the purge, moves the item to `park/done/` (`done` or `ticketed`)
-  or leaves it with the reason. Both tool lists are the owner's to approve before any change.
+  or leaves it with the reason, with a link under it for each ticket it created. A ticket is
+  assigned to him (`atlassianUserInfo`, since the runs sign in as him) and goes in the
+  `REFINE_SPRINT` sprint unless the task says otherwise (his ask, 2026-12-04). A worktree's
+  run starts in its main repo (`run_dir`), since the allow rules take no `cd` or `-C` (Claude
+  Code refuses `cd` with git in `dontAsk` mode, and `git -C * ...` would match a commit), and a
+  gone folder is said to be already removed. The runs get `/dev/null` for stdin: inheriting a
+  pipe kept one alive 16 minutes after it answered, and the purge's own terminal is his keys.
+  Both tool lists are the owner's to approve before any change.
   `DO_DENY` is load-bearing: with the allow rule alone, a forced `git worktree remove` ran.
   The runs log cost to `checks.jsonl` with a `kind`, which keeps them from counting as the
   scheduled Opus review. Their output is in `park/runs/`. Tests never start a real run

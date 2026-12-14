@@ -27,9 +27,10 @@ SCAN_TOOLS = (
     "mcp__claude_ai_Gmail__search_threads",
 )
 # What a background run may change: Jira issues and git worktrees; nothing that sends a
-# message, commits or deletes files. Approved by Jimmy 2026-12-04.
+# message, commits or deletes files. Approved by Jimmy 2026-12-04; atlassianUserInfo 2026-12-14.
 DO_TOOLS = (
     *SCAN_TOOLS,
+    "mcp__claude_ai_Atlassian_MCP__atlassianUserInfo",
     "mcp__claude_ai_Atlassian_MCP__discover",
     "mcp__claude_ai_Atlassian_MCP__executeRead",
     "mcp__claude_ai_Atlassian_MCP__transitionJiraIssue",
@@ -48,6 +49,7 @@ DO_DENY = (
     "Bash(git worktree remove * -f*)",
 )
 SCAN_BUDGET_USD, DO_BUDGET_USD = 8.0, 1.5  # runaway guards, not targets
+REFINE_SPRINT = "To Refine"  # where his new tickets wait to be refined (his ask, 2026-12-04)
 RUNS = park.FOLDER / "runs"
 
 SCAN_SCHEMA = {
@@ -71,7 +73,11 @@ SCAN_SCHEMA = {
 DO_SCHEMA = {
     "type": "object",
     "required": ["done", "said"],
-    "properties": {"done": {"type": "boolean"}, "said": {"type": "string"}},
+    "properties": {
+        "done": {"type": "boolean"},
+        "said": {"type": "string"},
+        "created": {"type": "array", "items": {"type": "string"}},
+    },
 }
 
 
@@ -164,15 +170,16 @@ def scan(items: list[dict[str, Any]], now: datetime) -> tuple[dict[str, dict[str
     return found, f"Scanned {len(found)} of {len(items)}: {news} with news (${cost:.2f})."
 
 
-def do_prompt(item: dict[str, Any], context: str, project: str | None) -> str:
-    """What a background run is told: do the task, or with `project`, open its ticket there."""
+def do_prompt(item: dict[str, Any], context: str, project: str | None, folder: str) -> str:
+    """What a background run is told: do the task, or with `project`, open its ticket there.
+    `folder` says where the run is, and why when that is not the item's own folder."""
     if project:
         job = f"""Open a Jira ticket for this task in project {project}. First search {project}
 for an open ticket that already covers it; if there is one, create nothing and give its key.
 Otherwise create one: issue type Task (or the project's nearest type), the summary from the
 task line without a leading "ticket?: ", and a description for the team saying what, why,
-and how to tell it is done, from the detail and context below. No assignee, sprint or
-priority. done is true once a ticket covers it; said gives its key and summary."""
+and how to tell it is done, from the detail and context below. done is true once a ticket
+covers it."""
     else:
         job = """Do this task now. It was picked as small: a Jira status move, a comment or a new
 ticket, or removing a git worktree. You may read and search Jira, Slack and Gmail; move a
@@ -183,16 +190,15 @@ from this folder, with no cd or -C (nothing else is allowed): git itself refuses
 worktree has changes, so there is nothing to check first. Never force a removal: when git
 refuses, leave it and say what git said. Sending messages, committing, pushing and deleting
 branches or files are not yours to do: when the task needs any of them, or anything else you
-cannot do, change nothing and say what it needs. When it is already done, change nothing and say so.
-done is true when the task is done, by you or before you; said is one line under 120
-characters naming what you changed (keys, paths) or what it still needs."""
+cannot do, change nothing and say what it needs. When it is already done, change nothing and
+say so. done is true when the task is done, by you or before you."""
     parts = [
         f"Task: {item['line']}",
         item.get("detail") and f"Detail: {item['detail']}",
         item.get("fact") and f"Why it matters: {item['fact']}",
         item.get("due") and f"Due: {item['due']}",
         context,
-        f"Folder: {item['cwd']}",
+        f"Folder: {folder}",
     ]
     task = "\n".join(p for p in parts if p)
     return f"""{_load_tools(DO_TOOLS)}
@@ -202,19 +208,49 @@ set aside from earlier Claude Code sessions. Nobody can answer questions in this
 
 {job}
 
+A ticket you create is assigned to Jimmy (his accountId from atlassianUserInfo: this run is
+signed in as him) and goes in the sprint named "{REFINE_SPRINT}" (createJiraIssue
+assignToSprint), unless the task says it belongs elsewhere, such as a due date this week or
+work in the active sprint waiting on it: then "active". When the project has no
+"{REFINE_SPRINT}" sprint, leave the ticket out of any sprint. Put each new ticket's link
+(webUrl) in created.
+
+said is one line under 120 characters: what you changed (ticket keys, which sprint, paths)
+or what it still needs. Leave links out of said.
+
 {task}
 """
+
+
+def run_dir(path: Path) -> tuple[Path, str]:
+    """Where a background run starts, and the Folder line that says so. A git worktree's run
+    starts in its main repo, where its worktrees can be listed and removed (git will not
+    remove the one it runs in); a gone folder's in the nearest folder that still exists."""
+    if not path.is_dir():
+        found = path
+        while not found.is_dir():
+            found = found.parent
+        return found, f"{found} ({path} no longer exists, so a worktree there is already removed)"
+    git = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "--path-format=absolute"]
+        + ["--show-toplevel", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+    )
+    top, _, common = git.stdout.strip().partition("\n")
+    main = Path(common).resolve().parent
+    if git.returncode == 0 and main != Path(top).resolve():
+        return main, f"{main} (the main repo of the worktree {path})"
+    return path, str(path)
 
 
 def start(item: dict[str, Any], context: str, project: str | None) -> tuple[subprocess.Popen, Path]:
     """Start a background run on a task; its output goes to park/runs/<kind>-<id>.json."""
     RUNS.mkdir(parents=True, exist_ok=True)
     log = RUNS / f"{'ticket' if project else 'do'}-{item['id']}.json"
-    cwd = Path(item["cwd"])
-    while not cwd.is_dir():
-        cwd = cwd.parent
+    cwd, folder = run_dir(Path(item["cwd"]))
     argv = wakecheck.command(
-        do_prompt(item, context, project),
+        do_prompt(item, context, project, folder),
         "opus",
         DO_TOOLS,
         DO_SCHEMA,
@@ -224,13 +260,19 @@ def start(item: dict[str, Any], context: str, project: str | None) -> tuple[subp
     )
     with log.open("w") as out, log.with_suffix(".err").open("w") as err:
         proc = subprocess.Popen(
-            argv, stdout=out, stderr=err, cwd=cwd, env=os.environ | wakecheck.ENV
+            argv,
+            stdin=subprocess.DEVNULL,  # else it shares the purge's terminal, and lingered on a pipe
+            stdout=out,
+            stderr=err,
+            cwd=cwd,
+            env=os.environ | wakecheck.ENV,
         )
     return proc, log
 
 
 def finish(proc: subprocess.Popen, log: Path, now: datetime) -> dict[str, Any]:
-    """Wait for a background run and give its answer, {"done": bool, "said": str}."""
+    """Wait for a background run and give its answer: done, said, and the links of the
+    tickets it created."""
     entry = {"at": now.isoformat(timespec="seconds"), "model": "opus", "kind": log.stem}
     try:
         proc.wait(timeout=900)
@@ -244,7 +286,11 @@ def finish(proc: subprocess.Popen, log: Path, now: datetime) -> dict[str, Any]:
         said = f"the run failed: {exc}"
     if out is None:
         wakecheck.record(entry | {"error": said})
-        return {"done": False, "said": said}
+        return {"done": False, "said": said, "created": []}
     wakecheck.record(entry | {"cost_usd": out.get("total_cost_usd") or 0})
     got = out["structured_output"]
-    return {"done": got.get("done") is True, "said": str(got.get("said") or "").strip()}
+    return {
+        "done": got.get("done") is True,
+        "said": str(got.get("said") or "").strip(),
+        "created": [str(link) for link in got.get("created") or []],
+    }
