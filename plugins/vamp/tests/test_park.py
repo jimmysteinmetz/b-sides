@@ -122,6 +122,7 @@ SESSION = {
         ({"tasks": [{"line": "x", "tier": "soon"}]}, "needs the fact"),
         ({"tasks": [{"line": "x", "tier": "week", "due": "Friday"}]}, "YYYY-MM-DD"),
         ({"tasks": [{"line": " ", "tier": "week"}]}, "line is empty"),
+        ({"session": SESSION, "tasks": [{"line": "x", "tier": "week"}]}, "own words"),
         ({"session": {**SESSION, "brief": ""}}, "restart brief"),
         ({"session": {**SESSION, "title": " "}}, "needs a title"),
         ({"session": {**SESSION, "title": "x" * 41}}, "needs a title"),
@@ -144,9 +145,12 @@ def test_record_writes_items_and_reparking_replaces_the_session(
         "tier": "soon",
         "fact": "Casey asked",
         "due": "2026-01-09",
+        "asked": "I'll pick the rename up later",
     }
-    first = park.record({"session": SESSION, "tasks": [task]}, found, NOW, folder)
+    loose = {**SESSION, "open": ["Tidy the toy notes", " "]}
+    first = park.record({"session": loose, "tasks": [task]}, found, NOW, folder)
     parked, moved = first
+    assert parked["open"] == ["Tidy the toy notes"] and moved["asked"] == task["asked"]
     assert parked["kind"] == "session" and parked["session"] == SID
     assert parked["tags"][-2:] == ["#globex", "#toy"]
     assert parked["artifacts"]["jira_changed"] == ["TOY-2", "TOY-1"]
@@ -157,7 +161,7 @@ def test_record_writes_items_and_reparking_replaces_the_session(
     again = {**SESSION, "line": "toy pipeline, credentials arrived"}
     park.record({"session": again, "tasks": []}, found, NOW, folder)
     items = park.load(folder)
-    assert [i["kind"] for i in items].count("session") == 1
+    assert [i["open"] for i in items if i["kind"] == "session"] == [[]]  # replaced, not added to
     assert {i["line"] for i in items} == {
         "toy pipeline, credentials arrived",
         "rename the toy column",
@@ -175,6 +179,33 @@ def test_project_goals_round_trip(tmp_path: Path) -> None:
     park.set_goal("acme", " Ship the toy platform by spring. ", path)
     park.set_goal("other", "Keep the lights on.", path)
     assert park.goal("acme", path) == "Ship the toy platform by spring."
+
+
+def test_a_board_is_a_key_from_a_link_or_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(park, "BOARDS_FILE", tmp_path / "boards.json")
+    monkeypatch.setattr(park, "SITES_FILE", tmp_path / "sites.json")
+    site = "https://jira.example"
+    for text, key in {
+        f"{site}/jira/software/c/projects/TOY/boards/12": "TOY",
+        f"{site}/browse/TOY-9": "TOY",
+        f"{site}/secure/RapidBoard.jspa?rapidView=3&projectKey=TOY": "TOY",
+        " toy ": "TOY",
+        "None": "none",
+        f"{site}/dashboards/1": None,
+    }.items():
+        assert park.board_key(text) == key, text
+    assert park.board("acme") is None and park.board(None) is None
+    run = CliRunner().invoke
+    assert "not saved yet" in run(park_cli.cli, ["board", "acme"]).output
+    assert "acme: TOY" in run(park_cli.cli, ["board", "acme", f"{site}/browse/TOY-9"]).output
+    assert "no board" in run(park_cli.cli, ["board", "tools", "none"]).output
+    assert (park.board("acme"), park.board("tools")) == ("TOY", "none")
+    assert json.loads(park.SITES_FILE.read_text()) == {"TOY": site}  # so its tickets can be links
+    run(park_cli.cli, ["board", "acme", "TOY"])  # a bare key names no site, and forgets none
+    assert json.loads(park.SITES_FILE.read_text()) == {"TOY": site}
+    assert run(park_cli.cli, ["board", "acme", f"{site}/dashboards/1"]).exit_code == 1
 
 
 def test_cli_needs_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -197,19 +228,20 @@ def test_cli_record_reads_stdin_and_reports_each_item(
     bad = CliRunner().invoke(park_cli.cli, ["record", "--session", SID], input="[]")
     assert bad.exit_code == 1 and "must be an object" in bad.output
     # A headless park passes the record as an argument, apostrophes escaped as \u0027.
-    arg = '{"session": null, "tasks": [{"line": "Check Casey\\u0027s note", "tier": "week"}]}'
+    task = '{"line": "Check Casey\\u0027s note", "tier": "week", "asked": "later"}'
+    arg = f'{{"session": null, "tasks": [{task}]}}'
     result = CliRunner().invoke(park_cli.cli, ["record", "--session", SID, arg])
     assert result.exit_code == 0 and "Check Casey's note" in result.output, result.output
 
 
 def test_record_holds_a_line_to_a_title(transcript: Path, tmp_path: Path) -> None:
     found, folder = park.facts(SID, transcript), tmp_path / "park"
-    long = {"line": "x" * 81, "tier": "week"}
+    long = {"line": "x" * 81, "tier": "week", "asked": "later"}
     with pytest.raises(park.ParkError, match="move the rest to detail"):
         park.record({"tasks": [long]}, found, NOW, folder)
     with pytest.raises(park.ParkError, match="move the rest to the brief"):
         park.record({"session": {**SESSION, "line": "x" * 81}}, found, NOW, folder)
-    task = {"line": "rename the toy column", "tier": "week", "detail": " see PR 7 "}
+    task = {"line": "rename the toy column", "tier": "week", "detail": " see PR 7 ", "asked": "y"}
     (written,) = park.record({"tasks": [task]}, found, NOW, folder)
     assert written["detail"] == "see PR 7"
 
@@ -219,8 +251,8 @@ def test_cli_list_groups_by_session_and_show_prints_one(
 ) -> None:
     folder, found = tmp_path / "park", park.facts(SID, transcript)
     tasks = [
-        {"line": "tidy the toy notes", "tier": "someday", "tags": ["toy"]},
-        {"line": "rename the toy column", "tier": "soon", "fact": "Casey asked"},
+        {"line": "tidy the toy notes", "tier": "someday", "tags": ["toy"], "asked": "y"},
+        {"line": "rename the toy column", "tier": "soon", "fact": "Casey asked", "asked": "y"},
     ]
     parked, *_ = park.record({"session": SESSION, "tasks": tasks}, found, NOW, folder)
     load = park.load
@@ -259,7 +291,10 @@ def test_items_get_names_and_a_reparked_session_keeps_its_own(
         n.isalpha() and n.islower() for n in park.NAMES
     )
     first = park.record(
-        {"session": SESSION, "tasks": [{"line": "a", "tier": "week"}]}, found, NOW, folder
+        {"session": SESSION, "tasks": [{"line": "a", "tier": "week", "asked": "y"}]},
+        found,
+        NOW,
+        folder,
     )
     assert all(i["id"] in park.NAMES for i in first) and first[0]["id"] != first[1]["id"]
     again = park.record({"session": SESSION, "tasks": []}, found, NOW, folder)
@@ -278,6 +313,50 @@ def test_find_and_done(transcript: Path, tmp_path: Path) -> None:
     park.done(park.find("crab", folder), NOW, folder)
     assert [i["id"] for i in park.load(folder)] == ["crane"]
     assert (folder / "done" / "20260105170000-crab.json").exists()
+
+
+def test_archive_frees_the_name_until_unarchived(
+    transcript: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, found, log = tmp_path / "park", park.facts(SID, transcript), tmp_path / "wakes.jsonl"
+    words = {"crab", "owl", "yak"}
+    monkeypatch.setattr(park, "NAMES", tuple(sorted(words)))
+    session, task = park.record(
+        {
+            "session": SESSION,
+            "tasks": [{"line": "rename the toy column", "tier": "week", "asked": "y"}],
+        },
+        found,
+        NOW,
+        folder,
+    )
+    woke = {"at": NOW.isoformat(), "trigger": "reply", "why": "Robin replied"}
+    # Filed under the one word in use neither on the list nor in the archive.
+    shelf = park.archive({**task, "woke": woke, "purges": 2}, NOW, folder, log)
+    assert shelf == (words - {session["id"], task["id"]}).pop()
+    assert park.archive(session, NOW, folder, log) == task["id"]
+    assert park.load(folder) == []
+    shelved = {i["id"]: i for i in park.load(folder / park.ARCHIVE)}
+    assert shelved[shelf]["line"] == "rename the toy column" and "woke" not in shelved[shelf]
+    assert shelved[shelf]["archived"] == NOW.isoformat()
+    assert json.loads(log.read_text())["outcome"] == "archived"
+    assert park.parked_session(SID, [], folder)["line"] == session["line"]  # heads its tasks
+    # Every name is back in the pool.
+    three = [{"line": f"toy {n}", "tier": "week", "asked": "y"} for n in range(3)]
+    assert {i["id"] for i in park.record({"tasks": three}, found, NOW, folder)} == words
+    monkeypatch.setattr(park, "FOLDER", folder)
+    listed = CliRunner().invoke(park_cli.cli, ["archived"]).output
+    assert "Toy pipeline" in listed and shelf in listed and "vamp unarchive" in listed
+    assert CliRunner().invoke(park_cli.cli, ["unarchive", "zzzz"]).exit_code == 1
+    # The list has its word now, so it comes back under another.
+    back = CliRunner().invoke(park_cli.cli, ["unarchive", shelf]).output
+    restored = next(i for i in park.load(folder) if i["line"] == "rename the toy column")
+    assert restored["id"].endswith("2") and back.startswith(f"Back on the list as {restored['id']}")
+    assert restored["purges"] == 0 and "archived" not in restored
+    # Parking the archived session again replaces it, as it would on the list.
+    park.record({"session": SESSION}, found, NOW, folder)
+    assert CliRunner().invoke(park_cli.cli, ["archived"]).output == "Nothing is archived.\n"
+    assert sum(i["kind"] == "session" for i in park.load(folder)) == 1
 
 
 def test_launch_resumes_a_session_or_starts_fresh_from_what_was_parked(
@@ -454,7 +533,11 @@ def test_cli_open_switches_to_an_open_tab_or_opens_a_workspace(
     )
     monkeypatch.setattr(park_cli, "launch", lambda i, f, r: (tmp_path, ["claude", "x y"], None))
     monkeypatch.setattr(park_cli.cmux, "jump", lambda *a: calls.append(("jump", *a)))
-    monkeypatch.setattr(park_cli.cmux, "new_workspace", lambda *a: calls.append(("new", *a)))
+    monkeypatch.setattr(
+        park_cli.cmux,
+        "new_workspace",
+        lambda *a, focus=True: calls.append(("new", *a) if focus else ("behind", *a)),
+    )
     load = park.load
     monkeypatch.setattr(park, "load", lambda *_: load(tmp_path / "park"))
     monkeypatch.setattr(park_cli, "open_tabs", lambda: {SID: tab})
@@ -471,6 +554,10 @@ def test_cli_open_switches_to_an_open_tab_or_opens_a_workspace(
         None,
     )
     assert runner.invoke(park_cli.cli, ["open", "nobody"]).exit_code == 1
+    session = {"kind": "session", "session": SID}  # behind the purge: his focus stays put
+    assert "Already open" in park_cli.open_item(session, behind=True) and not calls
+    park_cli.open_item(session | {"session": "closed"}, behind=True)
+    assert calls.pop() == ("behind", str(tmp_path), "claude 'x y'", None)
 
 
 def test_done_keeps_how_the_item_left(tmp_path: Path) -> None:
@@ -513,15 +600,6 @@ def test_last_purge_round_trips_and_survives_a_bad_file(tmp_path: Path) -> None:
     assert park.last_purge(path) == FRI
     path.write_text("not json")
     assert park.last_purge(path) is None
-
-
-def test_near_duplicate_pairs_lines_that_share_most_words() -> None:
-    a = {"id": "a", "line": "Update SDD 11 for the toy test registration"}
-    b = {"id": "b", "line": "Update the SDD 11 toy test registration"}
-    c = {"id": "c", "line": "Remove the old navigator worktree"}
-    assert park.near_duplicate(a, [a, b, c])["id"] == "b"
-    assert park.near_duplicate(c, [a, b, c]) is None
-    assert park.near_duplicate(a, [a]) is None
 
 
 def test_expires_in_counts_down_from_the_transcripts_last_change(transcript: Path) -> None:
@@ -654,3 +732,52 @@ def test_the_purge_tallies_wake_outcomes_since_the_last_purge(tmp_path: Path) ->
         "reply: 2 opened, 1 ignored",
         "fyi: 1 dismissed",
     ]
+
+
+def _open_item(**over: object) -> dict:
+    item = {"id": "zeller", "kind": "session", "created": "2026-01-05T17:00:00+00:00"}
+    brief = "Goal: build the toy\n\nOld session: claude --resume toy-session"
+    return item | {"open": ["Rename the toy column", "Tidy up"], "brief": brief} | over
+
+
+def test_save_replaces_the_file_in_one_step_and_leaves_no_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    park.save(_open_item(), tmp_path)
+
+    def fail(*_: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError):
+        park.save(_open_item(brief="half"), tmp_path)
+    assert park.load(tmp_path) == [_open_item()]  # the old item whole, and the draft not read
+
+
+def test_a_closed_loose_end_is_noted_in_the_brief_and_reopens_as_it_was(tmp_path: Path) -> None:
+    for brief in (_open_item()["brief"], "Goal: no old session line"):
+        item = _open_item(brief=brief)
+        park.close_end(item, "Rename the toy column", "TOY-12\ncreated", NOW, tmp_path)
+        (saved,) = park.load(tmp_path)
+        assert saved["open"] == ["Tidy up"]
+        note = "\nHandled since parking (2026-01-05): Rename the toy column: TOY-12 created"
+        assert note in saved["brief"]
+        assert "Old session:" not in saved["brief"].partition(note)[0]  # above that line
+        park.reopen_end(saved, "Rename the toy column", 0, tmp_path)
+        assert park.load(tmp_path) == [_open_item(brief=brief)]
+
+
+def test_restore_undoes_done_even_when_the_name_was_used_again(tmp_path: Path) -> None:
+    log = tmp_path / "wakes.jsonl"
+    woke = {"at": "2026-01-05T17:00:00+00:00", "trigger": "reply", "why": "Sam wrote back"}
+    item = _open_item(woke=woke)
+    park.save(item, tmp_path)
+    park.done(item, NOW, tmp_path, "dropped", log)
+    assert park.load(tmp_path) == []
+    assert park.restore("zeller", "2025-12-01T00:00:00+00:00", tmp_path) is None  # another one
+    assert park.restore("zeller", item["created"], tmp_path) == item
+    assert park.load(tmp_path) == [item] and not list((tmp_path / "done").glob("*"))
+    park.done(item, NOW, tmp_path, log=log)
+    park.save(_open_item(created="2026-01-06T09:00:00+00:00"), tmp_path)
+    back = park.restore("zeller", item["created"], tmp_path)
+    assert back and back["id"] != "zeller" and len(park.load(tmp_path)) == 2

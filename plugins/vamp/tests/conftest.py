@@ -18,3 +18,4 @@ def _no_real_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(wakecheck, "run_once", refuse)
     monkeypatch.setattr(purgerun, "start", refuse)
     monkeypatch.setattr(wakecheck, "CHECKS_LOG", tmp_path / "checks.jsonl")
+    monkeypatch.setattr(purgerun, "NEWS_FILE", tmp_path / "news.json")

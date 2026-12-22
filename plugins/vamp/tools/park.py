@@ -51,13 +51,14 @@ def facts_cmd(session_id: str | None) -> None:
     """Print what the session's transcript shows, as JSON, for the skill to work from."""
     found = _facts(_session(session_id))
     found["project_goal"] = park.goal(found["project"]) if found["project"] else None
+    found["board"] = park.board(found["project"]) or "unknown"
     found["titles"] = [
-        {k: item.get(k) for k in ("title", "id", "line")}
+        {k: item.get(k) for k in ("title", "id", "line", "open")}
         for item in park.load()
         if item["kind"] == "session" and item.get("project") == found["project"]
     ]
     found["parked_before"] = [
-        {k: item.get(k) for k in ("id", "kind", "line", "tier")}
+        {k: item.get(k) for k in ("id", "kind", "line", "tier", "open")}
         for item in park.load()
         if item.get("session") == found["session"]
     ]
@@ -74,6 +75,19 @@ def goal_cmd(project: str, text: str | None) -> None:
         click.echo(f"Goal for {project} saved.")
     else:
         click.echo(park.goal(project) or f"No goal saved for {project}.")
+
+
+@cli.command("board")
+@click.argument("project")
+@click.argument("link", required=False)
+def board_cmd(project: str, link: str | None) -> None:
+    """Show where a project's tickets go, or set it: a Jira board LINK, its key, or none."""
+    if link:
+        if park.set_board(project, link) is None:
+            raise click.ClickException("No Jira project in that; give a board link, a key or none.")
+    saved = park.board(project)
+    where = {None: "not saved yet", "none": "no board, so no tickets"}.get(saved, saved)
+    click.echo(f"Tickets for {project}: {where}")
 
 
 @cli.command("record")
@@ -184,6 +198,7 @@ def show_cmd(name: str) -> None:
         ("Tier", item["tier"] + (f", {item['fact']}" if item.get("fact") else "")),
         ("Due", item.get("due")),
         ("Detail", item.get("detail")),
+        ("Asked", item.get("asked")),
         ("Wake", item.get("wake")),
         ("Threads", " ".join(item.get("threads") or [])),
         ("Tags", " ".join(item.get("tags") or [])),
@@ -193,6 +208,8 @@ def show_cmd(name: str) -> None:
     for label, value in fields:
         if value:
             click.echo(f"{label + ':':<9}{value}")
+    for loose_end in item.get("open") or []:
+        click.echo(f"{'Open:':<9}{loose_end}")
     if item.get("brief"):
         click.echo("\n" + item["brief"])
 
@@ -305,17 +322,19 @@ def open_cmd(target: str | None, fork: bool, fresh: bool, new_cwd: str | None) -
     click.echo(f"Opened in a new workspace in {cwd}: {shlex.join(argv)[:80]}")
 
 
-def open_item(item: dict, fork: bool = False, fresh: bool = False) -> str:
+def open_item(item: dict, fork: bool = False, fresh: bool = False, behind: bool = False) -> str:
     """Open an item in a new cmux workspace and switch to it, or switch to its tab when the
-    session is open and being continued; say which. Shared by `vamp open`, the alligator's
-    Start and the queue."""
+    session is open and being continued; say which. With `behind`, for the purge, cmux stays
+    where it is. Shared by `vamp open`, the alligator's Start, the queue and the page."""
     tab = open_tabs().get(item["session"])
     if item["kind"] == "session" and tab and not (fork or fresh):
+        if behind:
+            return f"Already open in its tab, {clean_title(tab.title)}."
         cmux.jump(tab.workspace_ref, tab.surface_ref)
         return f"Switched to its open tab, {clean_title(tab.title)}."
     cwd, argv, why = launch(item, fork, fresh)
     try:
-        cmux.new_workspace(str(cwd), shlex.join(argv), item.get("title"))
+        cmux.new_workspace(str(cwd), shlex.join(argv), item.get("title"), focus=not behind)
     except cmux.CmuxError as exc:
         raise click.ClickException(f"cmux would not open it: {exc}") from exc
     fresh_note = f"Starting fresh from the brief: {why}.\n" if why else ""
@@ -378,6 +397,34 @@ def check_cmd(model: str | None, dry_run: bool) -> None:
     for line in said + [f"Could not read {ref}" for ref in unreadable]:
         click.echo(line)
     click.echo(f"{model} check of {entry['items']} items, ${entry['cost_usd'] or 0:.3f}.")
+
+
+@cli.command("archived")
+def archived_cmd() -> None:
+    """Show what the purge archived, which stays off the list until unarchived."""
+    items = park.load(park.FOLDER / park.ARCHIVE)
+    if not items:
+        click.echo("Nothing is archived.")
+        return
+    width = min(shutil.get_terminal_size((120, 24)).columns, 140)
+    now, title = datetime.now(UTC), object()
+    for item in sorted(items, key=lambda i: (i.get("title") or "", i["kind"] != "session")):
+        if item.get("title") != title:
+            title = item.get("title")
+            click.echo(click.style(title or "Loose tasks", bold=True, underline=True))
+        click.echo(_row(item, 2, width, now))
+    click.echo("`vamp unarchive <name>` puts one back on the list.")
+
+
+@cli.command("unarchive")
+@NAME
+def unarchive_cmd(name: str) -> None:
+    """Put an archived item back on the list."""
+    item = park.find(name, park.FOLDER / park.ARCHIVE)
+    if item is None:
+        raise click.ClickException(f"Nothing called {name} archived; `vamp archived` has names.")
+    back = park.unarchive(item, park.FOLDER)
+    click.echo(f"Back on the list as {back['id']}: {back['line']}")
 
 
 @cli.command("done")
