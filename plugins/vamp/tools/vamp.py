@@ -95,6 +95,7 @@ VERBS = [
     ("archived", park.cli, "archived"),
     ("unarchive", park.cli, "unarchive"),
     ("goal", park.cli, "goal"),
+    ("board", park.cli, "board"),
     ("sweep", bar.cli, "sweep"),
     ("focus", bar.cli, "focus"),
     ("cancel", bar.cli, "cancel"),

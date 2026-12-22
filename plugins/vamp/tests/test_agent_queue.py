@@ -513,21 +513,21 @@ def test_purge_heads_each_topic_shows_news_and_does_tasks_in_the_background(
     session = _parked("eps", "Toy pipeline; waits on Sam", 1, kind="session") | {
         "brief": "Goal: build the toy pipeline\nmore",
         "wake": "Sam sends the toy credentials",
-        "tags": ["toy", "TOY-7"],
+        "open": ["Rename the toy column", "Tidy the toy notes"],
     }
     closed = _parked("rho", "Toy report", 2, kind="session") | {
         "title": "Toy report",
         "brief": "Goal: ship the toy report",
         "wake": "Ann reviews it",
-        "threads": ["jira:REP-3"],
         "outcome": "done",
         "closed": "2026-01-05T10:00:00+00:00",
     }
     items = [
         session,
-        _parked("alpha", "Move TOY-9 to Done", 3) | {"session": "session-eps"},
-        _parked("zeta", "ticket?: toy report export", 4) | {"title": "Toy report"},
-        _parked("omega", "A loose toy idea", 5) | {"title": "Loose"},
+        _parked("alpha", "Move TOY-9 to Done", 3) | {"session": "session-eps", "project": "toy"},
+        _parked("zeta", "ticket?: toy report export", 4)
+        | {"title": "Toy report", "project": "report"},
+        _parked("omega", "A loose toy idea", 5) | {"title": "Loose", "project": "tools"},
     ]
     items[2]["session"] = "session-rho"
     for item in items:
@@ -542,7 +542,11 @@ def test_purge_heads_each_topic_shows_news_and_does_tasks_in_the_background(
     monkeypatch.setattr(park, "wake_tally", lambda since: [])
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr(agent_queue, "open_tabs", dict)
-    news = {"alpha": {"id": "alpha", "status": "finished", "now": "TOY-9 Done 01-04 (Jira)"}}
+    boards = tmp_path / "boards.json"
+    boards.write_text(json.dumps({"toy": "TOY", "report": "REP", "tools": "none"}))
+    monkeypatch.setattr(park, "BOARDS_FILE", boards)
+    done = {"status": "finished", "now": "TOY-9 Done 01-04 (Jira)", "do": "move TOY-9 to Done"}
+    news = {"alpha": done, "zeta": {"status": "quiet", "do": "", "same_as": "alpha"}}
     monkeypatch.setattr(purgerun, "scan", lambda *_: (news, "Scanned 4 of 4: 1 with news."))
     started: dict[str, tuple] = {}
 
@@ -558,9 +562,9 @@ def test_purge_heads_each_topic_shows_news_and_does_tasks_in_the_background(
     monkeypatch.setattr(
         purgerun, "finish", lambda proc, *_: dict(zip(("done", "said", "created"), answers[proc]))
     )
-    # Topics sort by title: Loose (omega, no Jira project, so t is ignored), Toy report (zeta),
-    # then Toy work (eps, then alpha).
-    keys = iter("t\rt\rg")
+    # Topics sort by title: Loose (omega: no board and nothing a run can do, so t and g are
+    # ignored), Toy report (zeta), then Toy work (eps, then alpha).
+    keys = iter("tg\rgt\rg")
     monkeypatch.setattr(agent_queue.click, "getchar", lambda: next(keys))
 
     agent_queue.purge()
@@ -575,7 +579,11 @@ def test_purge_heads_each_topic_shows_news_and_does_tasks_in_the_background(
     assert "session closed as done 01-05" in out
     assert "Now:        Looks finished: TOY-9 Done 01-04 (Jira)" in out
     assert out.count("t ticket in TOY") == 1 and out.count("t ticket in REP") == 1
-    assert out.count("g do it") == 3  # tasks only
+    assert out.count("g do it") == 1 and "in the background: move TOY-9 to Done" in out
+    assert "Same as:    alpha, Move TOY-9 to Done (drop one)" in out
+    assert "Open:       Rename the toy column\n               Tidy the toy notes" in out
+    assert "Do exactly this and no more: move TOY-9 to Done" in started["alpha"][0]
+    assert "Do exactly" not in started["zeta"][0]
     assert started["alpha"][1] is None and started["zeta"][1] == "REP"
     assert "That session was waiting on: Sam sends the toy credentials" in started["alpha"][0]
     assert "News found today: TOY-9 Done 01-04 (Jira)" in started["alpha"][0]

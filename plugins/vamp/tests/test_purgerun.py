@@ -14,13 +14,7 @@ START = purgerun.start  # the conftest guard replaces it in every test
 NOW = datetime(2026, 1, 9, 15, tzinfo=UTC)
 
 
-def test_the_project_is_the_one_most_tickets_are_in_and_the_goal_is_the_brief_head() -> None:
-    items = [
-        {"tags": ["toy", "TOY-1", "#toy"], "threads": ["jira:TOY-2", "gmail:1a2b"]},
-        {"tags": ["REP-4"]},
-    ]
-    assert purgerun.jira_project(items) == "TOY"
-    assert purgerun.jira_project([{"tags": ["toy"], "threads": ["gmail:1a2b"]}]) is None
+def test_the_goal_is_the_brief_head() -> None:
     assert purgerun.goal({"brief": "Goal: build the toy\nmore"}) == "build the toy"
     assert purgerun.goal({"brief": "Goal met 01-02: shipped"}) == "Goal met 01-02: shipped"
     assert purgerun.goal(None) is None
@@ -32,6 +26,7 @@ def test_the_scan_reads_with_searches_and_gives_news_by_item(
     items = [
         {"id": "alpha", "kind": "task", "line": "Move TOY-9", "created": "2026-01-02T10:00:00"},
         {"id": "eps", "kind": "session", "line": "Toy", "brief": "Goal: toy", "tags": ["TOY-7"],
+         "open": ["Rename the toy column"],
          "created": "2026-01-01T10:00:00"},
     ]  # fmt: skip
     argvs = []
@@ -48,6 +43,7 @@ def test_the_scan_reads_with_searches_and_gives_news_by_item(
     assert "mcp__claude_ai_Gmail__search_threads" in allowed
     assert not any("create" in t or "transition" in t for t in allowed)  # the scan only reads
     assert '"tickets": [\n   "TOY-7"' in argvs[0][2] and '"goal": "toy"' in argvs[0][2]
+    assert "Rename the toy column" in argvs[0][2] and purgerun.CAN_DO in argvs[0][2]
     entry = json.loads(wakecheck.CHECKS_LOG.read_text())
     assert (entry["kind"], entry["cost_usd"]) == ("purge-scan", 1.5)
     assert wakecheck.last_opus() is None  # the scheduled Opus review still runs

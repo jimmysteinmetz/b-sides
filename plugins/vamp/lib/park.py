@@ -1,9 +1,10 @@
 """The park list: what `/park` moves out of a session, kept on this machine until dealt with.
 
 One JSON file per item in ~/.busybar/park/, so parks running side by side never collide. An
-item is either a parked session (a pointer back to it, what would bring it back, and a restart
-brief that outlives the transcript) or a task moved out of a session. Both carry a tier, and
-Soon also carries the fact that earns it, so urgency rests on facts, never on a rating.
+item is a parked session: a pointer back to it, what would bring it back, its loose ends
+(`open`) and a restart brief that outlives the transcript. A task is an item of its own only
+when Jimmy said he would pick it up separately. Each carries a tier, and Soon also carries the
+fact that earns it, so urgency rests on facts, never on a rating.
 
 `facts` reads a transcript mechanically: the files a session wrote and the things it changed
 elsewhere, kept apart from what it only read. That split is what lets the finder tell the
@@ -27,6 +28,7 @@ from lib.handoff import CLAUDE_DIR, client_of, find_transcript, parse_handoff
 
 FOLDER = Path.home() / ".busybar" / "park"
 GOALS_FILE = Path.home() / ".busybar" / "project-goals.json"
+BOARDS_FILE = Path.home() / ".busybar" / "project-boards.json"
 TIERS = ("soon", "week", "someday")
 TITLE_MAX = 40  # a parked session's topic, heading its group in `park list`
 LINE_MAX = 80  # a line is a title to scan in `park list`; the rest goes in detail or the brief
@@ -220,7 +222,9 @@ def record(
     payload: dict[str, Any], found: dict[str, Any], now: datetime, folder: Path = FOLDER
 ) -> list[dict[str, Any]]:
     """Check a park record from the skill and write its items. Parking a session again
-    replaces its earlier session item; tasks are added. Returns the items written.
+    replaces its earlier session item, loose ends included; tasks are added, each only with
+    `asked`, Jimmy's words setting it aside, so the list stays one row per session (his ask,
+    2026-12-22: 21 sessions had made 116 tasks). Returns the items written.
 
     `payload` is {"session": {...} or null, "tasks": [...]}; `found` is `facts()` for the
     session, which supplies everything read from the transcript.
@@ -240,6 +244,11 @@ def record(
             )
     for n, task in enumerate(tasks, 1):
         _tier(task, f"task {n}")
+        if not str(task.get("asked") or "").strip():
+            raise ParkError(
+                f"task {n}: a task needs `asked`, Jimmy's own words saying he will pick it up"
+                " separately; without them, put it in the session's `open` list"
+            )
     common = {
         "session": found["session"],
         "cwd": found["cwd"],
@@ -267,6 +276,7 @@ def record(
                 "tags": list(dict.fromkeys(found["tags"] + _own_tags(parked))),
                 "wake": parked.get("wake"),
                 "threads": [str(t) for t in parked.get("threads") or []],
+                "open": [str(o).strip() for o in parked.get("open") or [] if str(o).strip()],
                 "brief": parked["brief"].strip(),
                 "last_active": found["last_active"],
                 "artifacts": {
@@ -288,6 +298,7 @@ def record(
                 "title": title,
                 "line": task["line"].strip(),
                 "detail": str(task.get("detail") or "").strip() or None,
+                "asked": task["asked"].strip(),
                 "tier": task["tier"],
                 "fact": task.get("fact"),
                 "due": task.get("due"),
@@ -403,24 +414,6 @@ def parked_session(
 # The purge (decision P8): a weekly walk of the list, cued on the Bar on Fridays.
 PURGE_FILE = Path.home() / ".busybar" / "purge.json"
 FLIP_AFTER = 2  # purges an item survives untouched before Enter drops it rather than keeps it
-
-
-def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2}
-
-
-def near_duplicate(item: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Another item whose line shares most of its words with this one's, to suggest merging.
-    shortcut: word overlap, so a duplicate worded differently is missed; upgrade if the purge
-    keeps missing pairs Jimmy merges by hand."""
-    mine = _words(item["line"])
-
-    def overlap(other: dict[str, Any]) -> float:
-        theirs = _words(other["line"])
-        return len(mine & theirs) / max(1, len(mine | theirs))
-
-    best = max((o for o in items if o["id"] != item["id"]), key=overlap, default=None)
-    return best if best and overlap(best) >= 0.6 else None
 
 
 def cleanup_days(claude_dir: Path = CLAUDE_DIR) -> int:
@@ -643,6 +636,24 @@ def set_goal(project: str, text: str, path: Path = GOALS_FILE) -> None:
     goals[project] = text.strip()
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(goals, indent=2))
+
+
+def board(project: str | None, path: Path | None = None) -> str | None:
+    """The Jira project a project's tickets go to, "none" when it has no board (internal work),
+    or None when Jimmy has not said."""
+    return goal(project, path or BOARDS_FILE) if project else None
+
+
+def board_key(text: str) -> str | None:
+    """The Jira project key in a board or ticket link, or a bare key; "none" stays as it is.
+    shortcut: only the key is kept, so a board on a second Jira site would be looked up on the
+    first; keep the site too once a project has one."""
+    if text.strip().lower() == "none":
+        return "none"
+    link = re.search(r"(?:/projects/|/browse/|projectKey=)([A-Za-z][A-Za-z0-9_]+)", text)
+    bare = re.fullmatch(r"\s*([A-Za-z][A-Za-z0-9_]+)\s*", text)
+    found = link or bare
+    return found.group(1).upper() if found else None
 
 
 def age_days(item: dict[str, Any], now: datetime | None = None) -> int:

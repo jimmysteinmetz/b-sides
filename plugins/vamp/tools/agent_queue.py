@@ -350,11 +350,13 @@ EXPIRY_WARN_DAYS = 7  # the next purge is a week away
 PAD = 12  # room for the longest label on a purge card, "Waiting on:"
 
 
-def purge_keys(item: dict, flipped: bool, project: str | None) -> dict[str, tuple[str, str | None]]:
+def purge_keys(
+    item: dict, flipped: bool, board: str | None, do: str | None
+) -> dict[str, tuple[str, str | None]]:
     """The keys a card takes: key -> (action, label, or None when not shown). An item kept
     through park.FLIP_AFTER purges untouched is dropped by Enter; k and x work on every card.
-    Archive puts one away for later, off the list. A task can also be done, or ticketed in its
-    topic's Jira project, in the background."""
+    Archive puts one away for later, off the list. A task also takes g when the scan found
+    something a background run can `do`, and t when its project has a Jira `board`."""
     keys = {
         "\r": ("dropped", "Enter drop (not doing it)") if flipped else ("kept", "Enter keep"),
         "k": ("kept", "k keep" if flipped else None),
@@ -364,9 +366,10 @@ def purge_keys(item: dict, flipped: bool, project: str | None) -> dict[str, tupl
         "r": ("resumed", "r resume"),
     }
     if item["kind"] == "task":
-        keys["g"] = ("started", "g do it (background)")
-        if project:
-            keys["t"] = ("ticketed", f"t ticket in {project}")
+        if do:
+            keys["g"] = ("started", f"g do it in the background: {do}")
+        if board and board != "none":
+            keys["t"] = ("ticketed", f"t ticket in {board}")
     keys["q"] = ("stop", "q stop")
     return keys
 
@@ -428,10 +431,16 @@ def purge_lines(
         ("Detail", item.get("detail")),
         ("Waiting on", item.get("wake") if item.get("wake") != shown_wake else None),
         ("Context", context),
-        ("Like", like and f"{like['id']}, {like['line']} (drop one to merge them)"),
+        ("Same as", like and f"{like['id']}, {like['line']} (drop one)"),
         ("Age", parked[0].upper() + parked[1:]),
     )
-    return lines + _fields(fields, width, PAD)
+    # Every loose end shows in full: dropping the session drops them with it.
+    loose = item.get("open") or []
+    return (
+        lines
+        + _fields(fields, width, PAD)
+        + [f"   {'' if n else 'Open:':<{PAD}}{text}" for n, text in enumerate(loose)]
+    )
 
 
 def _purge_key(keys: dict[str, tuple[str, str | None]]) -> str:
@@ -504,14 +513,14 @@ def purge() -> None:
             group = [i for i in items if i.get("title") == topic]
             # Sessions sort first, so this is the topic's session, or the one its tasks came from.
             head = park.parked_session(group[0]["session"], items)
-            project = purgerun.jira_project(group + [head] if head else group)
             click.echo("\n".join(group_lines(item.get("title"), len(group), head, width)))
-        like = park.near_duplicate(item, left)
-        lines = purge_lines(
-            n, len(items), item, now, width, like, news.get(item["id"]), head and head.get("wake")
-        )
+        found = news.get(item["id"]) or {}
+        same = found.get("same_as")
+        like = next((i for i in left if i["id"] == same and i is not item), None)
+        lines = purge_lines(n, len(items), item, now, width, like, found, head and head.get("wake"))
         click.echo("\n" + "\n".join(lines))
-        keys = purge_keys(item, item.get("purges", 0) >= park.FLIP_AFTER, project)
+        board = park.board(item.get("project"))
+        keys = purge_keys(item, item.get("purges", 0) >= park.FLIP_AFTER, board, found.get("do"))
         click.echo("   " + "   ".join(label for _, label in keys.values() if label))
         action = _purge_key(keys)
         if action == "stop":
@@ -523,8 +532,10 @@ def purge() -> None:
             click.echo("   Changed since the purge began; left as it is.")
             continue
         if action in ("started", "ticketed"):
-            context = _run_context(item.get("title"), head, news.get(item["id"]))
-            ticket_in = project if action == "ticketed" else None
+            context = _run_context(item.get("title"), head, found)
+            ticket_in = board if action == "ticketed" else None
+            if action == "started":  # he picked what the card offered, so it does no more
+                context += f"\nDo exactly this and no more: {found['do']}"
             runs.append((item, action, *purgerun.start(item, context, ticket_in)))
             click.echo("   Started in the background; the result comes at the end.")
             tally["started in the background"] += 1

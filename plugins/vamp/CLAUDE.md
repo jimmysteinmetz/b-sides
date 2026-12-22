@@ -17,7 +17,7 @@ Progress sections before changing behaviour or picking up an unfinished phase.
 ## Working here
 
 - One command, `vamp` (`tools/vamp.py`), mounts every user verb of `queue`, `park` and `bar`
-  (eod, morning, brief, purge, list, show, open, resume, done, archived, unarchive, goal,
+  (eod, morning, brief, purge, list, show, open, resume, done, archived, unarchive, goal, board,
   sweep, focus, cancel, line); plumbing (facts, record, search, wake, check, daemon, calendar-login, preview, panel,
   push) is hidden from `--help`. The `/vamp` skill (`skills/vamp/SKILL.md`; `~/.claude/skills/vamp` links here) takes the
   same verbs in Claude. `queue`, `park`, `bar`, `/park` and `/park-find` are aliases until the
@@ -138,7 +138,12 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   (`lib/park.py`, `tools/park.py`): `vamp facts` reads the transcript, `vamp record` takes the
   skill's JSON. The record format is written out in both places; change them together. Items
   are one JSON file each in `~/.busybar/park/`; project goals are in
-  `~/.busybar/project-goals.json`. The design (decisions P1-P13) is section 8 of the plan.
+  `~/.busybar/project-goals.json`. The list is one row per parked session (his ask,
+  2026-12-22, replacing P3's cut line, which had made 116 tasks from 21 sessions): loose ends
+  sit in the session's `open` list and its brief, and `record` refuses a task without `asked`,
+  his own words saying he will pick it up separately. Each project's Jira board is in
+  `~/.busybar/project-boards.json` (`vamp board <project> <link|none>`); parking asks for it
+  when it is unknown. The design (decisions P1-P13) is section 8 of the plan.
   The close-out's `p` runs the skill headlessly with `park.headless()`, whose tool list the
   owner approves before any change. `--restricted` skips user skills, so it sends the skill's
   text as the prompt rather than `/vamp park`. `CMUX_CLAUDE_HOOKS_DISABLED=1` keeps cmux's claude
@@ -158,8 +163,10 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   `park/done/` when the session is already closed. Extended 2026-12-04 at his ask
   (`lib/purgerun.py`): first a headless Opus scan reads Jira, Slack and Gmail for news on
   every item (`SCAN_TOOLS`: the wake checks' reads plus three searches) and each card shows it
-  as `Now:`; on a task, `g` does it and `t` opens its ticket in the topic's Jira project (shown
-  only when the topic names a ticket), each as a background `claude -p` (`DO_TOOLS`, `DO_DENY`)
+  as `Now:`, and names an item covering the same work as `Same as:`. On a task, `g` does it,
+  shown only when the scan says what a run would `do` (`CAN_DO`; offered on every task before
+  2026-12-22, it ran 13 times and changed nothing), and `t` opens its ticket on the project's
+  saved board, shown only when it has one, each as a background `claude -p` (`DO_TOOLS`, `DO_DENY`)
   whose answer, at the end of the purge, moves the item to `park/done/` (`done` or `ticketed`)
   or leaves it with the reason, with a link under it for each ticket it created. A ticket is
   assigned to him (`atlassianUserInfo`, since the runs sign in as him) and goes in the

@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -52,6 +51,11 @@ SCAN_BUDGET_USD, DO_BUDGET_USD = 8.0, 1.5  # runaway guards, not targets
 REFINE_SPRINT = "To Refine"  # where his new tickets wait to be refined (his ask, 2026-12-04)
 RUNS = park.FOLDER / "runs"
 
+# What a background run can do, told to the scan, which offers it only where it fits, and to the
+# run itself. Before 2026-12-22 every task offered it: 13 runs, and not one changed anything.
+CAN_DO = """a Jira status move, a comment on or a new Jira ticket, or removing a git worktree
+that has no changes"""
+
 SCAN_SCHEMA = {
     "type": "object",
     "required": ["items"],
@@ -60,11 +64,13 @@ SCAN_SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object",
-                "required": ["id", "status", "now"],
+                "required": ["id", "status", "now", "do", "same_as"],
                 "properties": {
                     "id": {"type": "string"},
                     "status": {"enum": ["finished", "moved", "quiet"]},
                     "now": {"type": "string"},
+                    "do": {"type": "string"},
+                    "same_as": {"type": "string"},
                 },
             },
         }
@@ -87,17 +93,6 @@ def goal(session: dict[str, Any] | None) -> str | None:
     return first[0].removeprefix("Goal:").strip() if first else None
 
 
-def jira_project(items: list[dict[str, Any]]) -> str | None:
-    """The Jira project most of these items' tickets are in, from their tags and threads."""
-    found = Counter(
-        key.split("-")[0]
-        for item in items
-        for ref in (item.get("tags") or []) + (item.get("threads") or [])
-        for key in _JIRA_KEY.findall(ref)
-    )
-    return found.most_common(1)[0][0] if found else None
-
-
 def _load_tools(tools: tuple[str, ...]) -> str:
     calls = ",".join(t for t in tools if not t.startswith("Bash("))
     return f"""Step 1, before anything else: call ToolSearch with the query "select:{calls}".
@@ -116,6 +111,7 @@ def scan_prompt(items: list[dict[str, Any]]) -> str:
             "line": item["line"],
             "detail": item.get("detail"),
             "goal": goal(item) if item["kind"] == "session" else None,
+            "open": item.get("open"),
             "waits_for": item.get("wake"),
             "tickets": [t for t in item.get("tags") or [] if _JIRA_KEY.fullmatch(t)],
             "threads": item.get("threads"),
@@ -145,6 +141,13 @@ now: one line under 100 characters with the news, its date and where it is ("ACM
 to Done 12-03 (Jira)", "Robin sent the credentials 12-03 (Gmail)", "already a ticket:
 ACME-301"), or "no news". Quote nothing else from a message. Never guess: an item you could
 not check is quiet, with "could not check: <why>".
+do: for a task a background run could finish by itself right now, what it would do, under 60
+characters ("move ACME-205 to Done"). All such a run can do is {CAN_DO}. It cannot edit code
+or files, commit, push, delete a branch or file, send a message or decide anything. When the
+task needs any of that, waits on someone, or is a session, do is "".
+same_as: the id of another item here that covers the same work, even in different words or
+from another session; "" when there is none. Sharing a topic or a ticket is not enough: doing
+one would have to leave little or nothing of the other.
 One entry per item.
 
 Items:
@@ -181,17 +184,17 @@ task line without a leading "ticket?: ", and a description for the team saying w
 and how to tell it is done, from the detail and context below. done is true once a ticket
 covers it."""
     else:
-        job = """Do this task now. It was picked as small: a Jira status move, a comment or a new
-ticket, or removing a git worktree. You may read and search Jira, Slack and Gmail; move a
-Jira issue through its workflow (find the transition with discover, then executeRead
-listJiraIssueTransitions); comment on or create a Jira issue; and list, prune and remove git
-worktrees. For a worktree run exactly `git worktree list`, then `git worktree remove <path>`,
-from this folder, with no cd or -C (nothing else is allowed): git itself refuses when the
-worktree has changes, so there is nothing to check first. Never force a removal: when git
-refuses, leave it and say what git said. Sending messages, committing, pushing and deleting
-branches or files are not yours to do: when the task needs any of them, or anything else you
-cannot do, change nothing and say what it needs. When it is already done, change nothing and
-say so. done is true when the task is done, by you or before you."""
+        job = f"""Do this task now. It was picked as small: {CAN_DO}.
+You may read and search Jira, Slack and Gmail; move a Jira issue through its workflow (find
+the transition with discover, then executeRead listJiraIssueTransitions); comment on or
+create a Jira issue; and list, prune and remove git worktrees. For a worktree run exactly
+`git worktree list`, then `git worktree remove <path>`, from this folder, with no cd or -C
+(nothing else is allowed): git itself refuses when the worktree has changes, so there is
+nothing to check first. Never force a removal: when git refuses, leave it and say what git
+said. Sending messages, committing, pushing and deleting branches or files are not yours to
+do: when the task needs any of them, or anything else you cannot do, change nothing and say
+what it needs. When it is already done, change nothing and say so. done is true when the
+task is done, by you or before you."""
     parts = [
         f"Task: {item['line']}",
         item.get("detail") and f"Detail: {item['detail']}",

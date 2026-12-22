@@ -51,13 +51,14 @@ def facts_cmd(session_id: str | None) -> None:
     """Print what the session's transcript shows, as JSON, for the skill to work from."""
     found = _facts(_session(session_id))
     found["project_goal"] = park.goal(found["project"]) if found["project"] else None
+    found["board"] = park.board(found["project"]) or "unknown"
     found["titles"] = [
-        {k: item.get(k) for k in ("title", "id", "line")}
+        {k: item.get(k) for k in ("title", "id", "line", "open")}
         for item in park.load()
         if item["kind"] == "session" and item.get("project") == found["project"]
     ]
     found["parked_before"] = [
-        {k: item.get(k) for k in ("id", "kind", "line", "tier")}
+        {k: item.get(k) for k in ("id", "kind", "line", "tier", "open")}
         for item in park.load()
         if item.get("session") == found["session"]
     ]
@@ -74,6 +75,21 @@ def goal_cmd(project: str, text: str | None) -> None:
         click.echo(f"Goal for {project} saved.")
     else:
         click.echo(park.goal(project) or f"No goal saved for {project}.")
+
+
+@cli.command("board")
+@click.argument("project")
+@click.argument("link", required=False)
+def board_cmd(project: str, link: str | None) -> None:
+    """Show where a project's tickets go, or set it: a Jira board LINK, its key, or none."""
+    if link:
+        key = park.board_key(link)
+        if key is None:
+            raise click.ClickException("No Jira project in that; give a board link, a key or none.")
+        park.set_goal(project, key, park.BOARDS_FILE)
+    saved = park.board(project)
+    where = {None: "not saved yet", "none": "no board, so no tickets"}.get(saved, saved)
+    click.echo(f"Tickets for {project}: {where}")
 
 
 @cli.command("record")
@@ -184,6 +200,7 @@ def show_cmd(name: str) -> None:
         ("Tier", item["tier"] + (f", {item['fact']}" if item.get("fact") else "")),
         ("Due", item.get("due")),
         ("Detail", item.get("detail")),
+        ("Asked", item.get("asked")),
         ("Wake", item.get("wake")),
         ("Threads", " ".join(item.get("threads") or [])),
         ("Tags", " ".join(item.get("tags") or [])),
@@ -193,6 +210,8 @@ def show_cmd(name: str) -> None:
     for label, value in fields:
         if value:
             click.echo(f"{label + ':':<9}{value}")
+    for loose_end in item.get("open") or []:
+        click.echo(f"{'Open:':<9}{loose_end}")
     if item.get("brief"):
         click.echo("\n" + item["brief"])
 
