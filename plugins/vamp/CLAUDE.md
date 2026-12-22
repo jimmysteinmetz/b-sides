@@ -48,6 +48,38 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   `lib/busybar/characters.py`; the owner's own load from `~/.busybar/characters.json`,
   which stays off GitHub. No employer, client or licensed-character names in the repo.
 
+## The page
+
+- `http://127.0.0.1:8267/` is the park list, `/#purge` the weekly purge (his ask, 2026-12-22; spec
+  and reasons in `~/.claude/plans/vamp-local-page.md`). `tools/page.py` serves `tools/page.html`,
+  one file with plain CSS and JS, on a thread of the daemon: a problem with the page is one line
+  in `daemon.log` and never stops the Bar. `vamp purge` opens it, and so does `vamp list` in a
+  terminal; piped or run by Claude, `vamp list` prints text. `vamp purge --keys` is the older
+  key-by-key purge: delete it, `agent_queue.purge` and what only it uses once two real purges
+  have gone through the page.
+- The park files stay the only source of truth. The server keeps only the runs and the scan in
+  progress, so `launchctl kickstart -k` ends those: check the page shows none before reinstalling.
+  Every action reads its item again by exact id and `created` and answers 409 when it changed.
+- These buttons start programs, and any website he visits can send requests to 127.0.0.1. Keep
+  all of it: bound to 127.0.0.1, `Host` checked, changes only by a JSON POST whose `Origin` is the
+  page, no CORS header, a CSP with nonces, and every value put in the page as text (lines, wakes
+  and news carry what other people wrote), with links only to `https:`.
+- An action shows only where it can work: Do it when the scan names a job for exactly that task or
+  loose end, Ticket when the project has a board. Closing a loose end notes it in the brief, above
+  `Old session:`, since a session whose transcript is gone restarts from the brief alone. Split
+  out gives a loose end its own row: that click is the `asked` a task needs. Loose ends sit
+  folded inside their row, and show unasked during a purge until the row is decided.
+- A ticket key becomes a link only when its project's Jira site is in `~/.busybar/jira-sites.json`,
+  which `park.set_board` fills from a pasted board link (a bare key names no site). `slack:` and
+  `pr:` threads are links already; `gmail:` ones hold only an id, so they stay text.
+- The news scan (`purgerun.scan`) keeps its answer in `~/.busybar/news.json`. It runs from the
+  page's Refresh news, when a purge starts on news over a day old, and by itself on weekday
+  mornings at 7:00, or when the Mac wakes if that is before noon (`Desk.morning`, one try a day;
+  his ask, 2026-12-22). The daemon's launchd `PATH` needs `~/.local/bin`, where `claude` is.
+- On the page olive means a wake, orange out of time or failed, bronze dealt with (the bricks
+  under the purge's count), blue a link or the keyboard's place. No colour carries anything the
+  words do not.
+
 ## Panel rules
 
 - Calm: a frame changes only when the state behind it changes. The only motion is the
@@ -98,7 +130,7 @@ Progress sections before changing behaviour or picking up an unfinished phase.
 - `lib/auth.py` is a copy of `lib/auth.py` in the owner's private tools repo. Both read the
   same calendar token, so that repo's `today` and `timesheet` tools depend on
   `vamp calendar-login` too.
-- cmux is read-only to this project, with five exceptions the owner asked for: the sidebar
+- cmux is read-only to this project, with six exceptions the owner asked for: the sidebar
   pill (`set-status bar`), the queue's jump key, which moves his focus only when he
   presses it, the close-out closing the tabs of parked and finished sessions after his
   one confirmation (`close-surface --force`, approved 2026-12-02; cmux refuses a workspace's
@@ -107,7 +139,8 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   jump when it is already open; decision P6), and the purge's `r` opening an item in a new
   workspace behind the purge (`--focus false`, decision P8), and opening a woken item from
   the alligator's Start, `vamp gator` or its number in the queue (`open_item` in `tools/park.py`, the same
-  as `vamp open`; decision P12).
+  as `vamp open`; decision P12), and the page's Open, which is `open_item` too, brings cmux to
+  the front, and during a purge opens behind it instead.
 - In its default socket mode cmux answers only its own descendants, so the launchd daemon
   needs `"socketControlMode": "allowAll"` in `~/.config/cmux/cmux.json` and shows `CMUX ?`
   without it. Password mode was tried on 2026-11-20 and locked out cmux's own tools. The
@@ -149,7 +182,8 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   text as the prompt rather than `/vamp park`. `CMUX_CLAUDE_HOOKS_DISABLED=1` keeps cmux's claude
   wrapper from tying that copy to the close-out's own tab. Its output goes to
   `~/.busybar/park/runs/<session>.log`.
-- `vamp purge` walks the park list by topic, one key per item (decision P8): Enter keeps and
+- `vamp purge --keys` walks the park list by topic, one key per item (decision P8; the page does
+  the same with buttons, see The page): Enter keeps and
   counts one more purge survived (`purges`), `d` done (handled), `x` drop (not doing it; both
   move the item to `park/done/`, differing only in `outcome`), `a` archive (maybe later: the
   whole item moves to `park/archive/`, which `load()` never reads, so it leaves the list, the

@@ -18,6 +18,8 @@ from typing import Any
 from lib import park, wakecheck
 from lib.park import _JIRA_KEY
 
+NEWS_FILE = Path.home() / ".busybar" / "news.json"  # the last scan's answer, for the vamp page
+
 # The scan's calls: the wake checks' reads plus three searches (approved by Jimmy 2026-12-04).
 SCAN_TOOLS = (
     *wakecheck.CHECK_TOOLS,
@@ -64,12 +66,20 @@ SCAN_SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object",
-                "required": ["id", "status", "now", "do", "same_as"],
+                "required": ["id", "status", "now", "do", "open", "same_as"],
                 "properties": {
                     "id": {"type": "string"},
                     "status": {"enum": ["finished", "moved", "quiet"]},
                     "now": {"type": "string"},
                     "do": {"type": "string"},
+                    "open": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["text", "do"],
+                            "properties": {"text": {"type": "string"}, "do": {"type": "string"}},
+                        },
+                    },
                     "same_as": {"type": "string"},
                 },
             },
@@ -145,6 +155,9 @@ do: for a task a background run could finish by itself right now, what it would 
 characters ("move ACME-205 to Done"). All such a run can do is {CAN_DO}. It cannot edit code
 or files, commit, push, delete a branch or file, send a message or decide anything. When the
 task needs any of that, waits on someone, or is a session, do is "".
+open: the item's own loose ends (its "open" list) that such a run could finish by itself right
+now, by the same rules: text is the loose end copied exactly, do is what the run would do.
+Leave out every other loose end; [] when there are none.
 same_as: the id of another item here that covers the same work, even in different words or
 from another session; "" when there is none. Sharing a topic or a ticket is not enough: doing
 one would have to leave little or nothing of the other.
@@ -155,9 +168,11 @@ Items:
 """
 
 
-def scan(items: list[dict[str, Any]], now: datetime) -> tuple[dict[str, dict[str, Any]], str]:
-    """News on every item, by id, and one line about the run. A failed run gives no news, so
-    the purge goes on without it."""
+def scan(
+    items: list[dict[str, Any]], now: datetime, news_file: Path | None = None
+) -> tuple[dict[str, dict[str, Any]], str]:
+    """News on every item, by id, and one line about the run; the news is kept in news.json. A
+    failed run gives no news and leaves the file alone, so the purge goes on without it."""
     entry = {"at": now.isoformat(timespec="seconds"), "model": "opus", "kind": "purge-scan"}
     argv = wakecheck.command(scan_prompt(items), "opus", SCAN_TOOLS, SCAN_SCHEMA, SCAN_BUDGET_USD)
     try:
@@ -167,6 +182,8 @@ def scan(items: list[dict[str, Any]], now: datetime) -> tuple[dict[str, dict[str
         return {}, f"The scan failed ({exc}); going on without it."
     answer = out["structured_output"].get("items") or []
     found = {a["id"]: a for a in answer if isinstance(a, dict) and a.get("id")}
+    path = news_file or NEWS_FILE
+    path.write_text(json.dumps({"at": entry["at"], "items": found}, indent=2))
     cost = out.get("total_cost_usd") or 0
     wakecheck.record(entry | {"items": len(items), "answered": len(found), "cost_usd": cost})
     news = sum(a.get("status") != "quiet" for a in found.values())

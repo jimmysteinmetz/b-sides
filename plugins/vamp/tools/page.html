@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vamp</title>
+<style nonce="__NONCE__">
+/* One meaning per colour, as on the Bar. Olive: something came in on a parked thread. Orange:
+   out of time, or something failed. Bronze: dealt with. Blue: a link, or where the keyboard is. */
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#f3f5f7, #1b1f23);
+  --ink: light-dark(#1d2328, #e3e7ea);
+  --quiet: light-dark(#59636c, #9aa5ae);
+  --edge: light-dark(#c5ccd2, #434b53);
+  --rule: light-dark(#dce1e5, #2e343a);
+  --press: light-dark(#e4e9ed, #2a3036);
+  --olive: light-dark(#4c5b0b, #c0d06a);
+  --olive-bed: light-dark(#e7edcb, #2b3216);
+  --orange: light-dark(#a83e08, #ff9a62);
+  --bronze: light-dark(#8f5420, #d99a5b);
+  --blue: light-dark(#17598f, #83bdea);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding-bottom: 6rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1rem/1.45 "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+}
+h1, h2, h3, h4, p, ul { margin: 0; padding: 0; font: inherit; }
+ul { list-style: none; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+button {
+  font: inherit;
+  font-size: .875rem;
+  line-height: 1.25;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  padding: .4rem .7rem;
+  cursor: pointer;
+}
+button:hover { background: var(--press); }
+button.primary { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+button.primary:hover { background: var(--quiet); }
+button.plain { border: 0; padding: 0; color: var(--blue); text-align: left; text-decoration: underline; }
+button.plain:hover { background: none; }
+a { color: var(--blue); overflow-wrap: anywhere; }
+
+/* The band is the Bar: a black panel, white values, cyan labels, and the floor of bricks. */
+.band {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #000;
+  color: #fff;
+  --ink: #fff;
+  --paper: #000;
+  --edge: #5b6066;
+  --press: #24272a;
+  --quiet: #c9ced2;
+  --blue: #83bdea;
+}
+.band .in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1.25rem;
+  min-height: 3.75rem;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: .6rem 1.5rem;
+}
+.band h1 { font-size: 1.25rem; font-weight: 600; display: flex; gap: 1.1rem; }
+.band h1 b { font-weight: 600; }
+.band h1 span { color: #5cc6fb; font-weight: 500; }
+.band h1 .woken, .band h1 .woken span { color: #c0d06a; }
+.band .news { margin-left: auto; font-size: .875rem; color: #c9ced2; }
+.band .news.failed { color: #ff9a62; }
+.floor { display: flex; flex-direction: row-reverse; gap: 2px; height: 9px; padding-top: 2px; }
+.floor i { flex: 1; background: #1d2023; }
+.floor i.laid { background: #b87030; border-left: 2px solid #704018; }
+.floor i.new { animation: lay .28s cubic-bezier(.3, 0, .6, 1); }
+@keyframes lay { from { transform: translateY(-14px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .floor i.new { animation: none; } }
+
+main, .say { max-width: 76rem; margin: 0 auto; padding: 0 1.5rem; }
+.say { padding-top: 1.25rem; max-width: 76rem; }
+.say p { max-width: 46rem; }
+.say .trouble { color: var(--orange); font-weight: 600; }
+.say .aside { color: var(--quiet); }
+
+.topic {
+  display: grid;
+  grid-template-columns: 12rem minmax(0, 1fr);
+  gap: 0 2rem;
+  padding: 1.35rem 0 1.5rem;
+  border-top: 1px solid var(--rule);
+}
+.topic:first-child { border-top: 0; }
+.topic > h2 { color: var(--quiet); padding-top: .1rem; line-height: 1.35; }
+.rows { display: grid; gap: 1.6rem; }
+
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1.5rem; }
+.row:focus { outline: none; }
+.row.busy { opacity: .55; }
+.row .what { max-width: 44rem; }
+.row .acts { grid-column: 2; grid-row: 1; align-self: start; }
+.row .inside { grid-column: 1 / -1; }
+
+.line {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin-left: -1.1rem;
+  padding: 0 0 0 1.1rem;
+  border: 0;
+  text-align: left;
+  font-size: 1.0625rem;
+  line-height: 1.4;
+}
+.line:hover { background: none; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+.session .line { font-weight: 600; }
+.line::before {
+  content: "";
+  position: absolute;
+  left: .15rem;
+  top: .45em;
+  border: .28rem solid transparent;
+  border-left: .38rem solid var(--quiet);
+  border-right: 0;
+}
+.line[aria-expanded="true"]::before { transform: rotate(90deg); }
+
+.facts { display: flex; flex-wrap: wrap; gap: 0 1.1rem; margin-top: .15rem; font-size: .875rem; color: var(--quiet); }
+.facts b { font-weight: 600; color: var(--ink); }
+.facts .now { color: var(--orange); font-weight: 600; }
+.why { font-size: .9375rem; margin-top: .15rem; }
+.expiry { font-size: .9375rem; margin-top: .15rem; color: var(--quiet); }
+.expiry b { color: var(--orange); font-weight: 600; }
+.board { margin-top: .8rem; }
+.board:empty { display: none; }
+.found { font-size: .9375rem; margin-top: .3rem; }
+.found b { font-weight: 600; }
+.found time, .woke time { color: var(--quiet); font-size: .875rem; }
+.woke {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: fit-content;
+  margin-top: .5rem;
+  padding: .45rem .5rem .45rem .75rem;
+  border-radius: 5px;
+  background: var(--olive-bed);
+  font-size: .9375rem;
+}
+.woke b { color: var(--olive); font-weight: 600; }
+.woke time { color: inherit; }
+.woke button { border-color: var(--olive); }
+.wrong { margin-top: .4rem; color: var(--orange); font-weight: 600; font-size: .9375rem; }
+.settled { color: var(--bronze); font-weight: 600; }
+.settled::before {
+  content: "";
+  display: inline-block;
+  width: .8rem;
+  height: .45rem;
+  margin-right: .4rem;
+  background: #b87030;
+  border-left: 2px solid #704018;
+}
+.decided .line, .decided .why, .decided .found { color: var(--quiet); font-weight: 400; }
+
+/* One object per row, so a page of them reads as a column and not as eighty buttons. */
+.set { display: inline-flex; }
+.set button { border-radius: 0; margin-left: -1px; }
+.set button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
+.set button:last-child { border-radius: 0 5px 5px 0; }
+.set button:focus-visible { position: relative; z-index: 1; }
+
+.inside { margin-top: .9rem; padding: .2rem 0 .3rem; display: grid; gap: 1.1rem; }
+.inside h4 { font-size: .875rem; color: var(--quiet); }
+.inside p, .inside pre { max-width: 44rem; }
+.ends { display: grid; gap: .7rem; margin-top: .3rem; }
+.ends li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .35rem 1.5rem; }
+.ends .text { flex: 1 1 22rem; max-width: 44rem; }
+.ends .run { flex-basis: 100%; }
+.tools { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: flex-end; }
+.tools button { padding: .28rem .6rem; }
+.row > .tools { grid-column: 1 / -1; justify-content: flex-start; margin-top: .6rem; }
+.run { font-size: .9375rem; color: var(--quiet); }
+.run b { color: var(--ink); font-weight: 600; }
+form { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: .875rem; }
+input {
+  font: inherit;
+  width: 17rem;
+  max-width: 100%;
+  padding: .28rem .55rem;
+  color: inherit;
+  background: light-dark(#fff, #14171a);
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+}
+details summary { cursor: pointer; width: fit-content; color: var(--quiet); font-size: .875rem; }
+pre { margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9375rem; }
+
+#shelf { border-top: 1px solid var(--rule); padding-top: 1.25rem; }
+#shelf ul { display: grid; gap: .9rem; margin-top: 1rem; }
+#shelf li { display: flex; justify-content: space-between; align-items: start; gap: 1.5rem; }
+#shelf small { display: block; font-size: .875rem; color: var(--quiet); }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 1.25rem;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: max-content;
+  max-width: min(46rem, calc(100vw - 2rem));
+  padding: .6rem .7rem .6rem 1rem;
+  border-radius: 7px;
+  background: light-dark(#1d2328, #e3e7ea);
+  color: light-dark(#fff, #14171a);
+  font-size: .9375rem;
+}
+.toast button { border-color: currentColor; font-weight: 600; flex: none; }
+.toast button:hover { background: light-dark(#3a434b, #c5ccd2); }
+
+@media (max-width: 62rem) {
+  .topic { grid-template-columns: minmax(0, 1fr); gap: .35rem; padding: 1.1rem 0 1.25rem; }
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .row .acts { grid-column: 1; grid-row: auto; margin-top: .6rem; }
+  main, .say, .band .in { padding-left: 1.75rem; padding-right: 1.25rem; }
+}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="in">
+    <h1 id="count"></h1>
+    <p class="news" id="news"></p>
+    <button id="refresh" type="button">Refresh news</button>
+    <button id="start" type="button" class="primary">Start purge</button>
+    <button id="leave" type="button">Back to the list</button>
+    <button id="finish" type="button" class="primary"></button>
+  </div>
+  <div class="floor" id="floor" aria-hidden="true"></div>
+</header>
+<div class="say" id="say"></div>
+<main id="list"></main>
+<div class="toast" id="toast" role="status" hidden></div>
+<noscript><p>This page needs JavaScript.</p></noscript>
+<script nonce="__NONCE__">
+"use strict";
+const POLL_MS = 5000;
+const OLD_NEWS_MS = 24 * 3600 * 1000;
+const RESTART = "launchctl kickstart -k gui/$(id -u)/com.jstooling.busybar";
+const $ = (id) => document.getElementById(id);
+
+// Every string goes in as text, never as markup: lines, wakes and news carry words other
+// people wrote in Slack, Gmail and Jira.
+function el(tag, props, ...kids) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(props || {})) {
+    if (name === "click" || name === "submit" || name === "input" || name === "toggle")
+      node.addEventListener(name, value);
+    else if (name === "class") node.className = value;
+    else node.setAttribute(name, value);
+  }
+  node.append(...kids.flat().filter((kid) => kid !== null && kid !== undefined && kid !== false));
+  return node;
+}
+const button = (label, focus, click, more) =>
+  el("button", { type: "button", "data-f": focus, click, ...more }, label);
+
+function link(address, label) {
+  let url = null;
+  try { url = new URL(address); } catch { /* not an address, so it stays text */ }
+  if (!url || url.protocol !== "https:") return el("span", {}, label);
+  return el("a", { href: url.href, target: "_blank", rel: "noopener noreferrer" }, label);
+}
+
+// A ticket named in a sentence becomes a link once its project's Jira site is known, which vamp
+// learns from the board link he gave. Anything else that looks like a key stays text.
+function tickets(text) {
+  return text.split(/\b([A-Z][A-Z0-9_]+-\d+)\b/).map((part, n) => {
+    const site = n % 2 && data.sites[part.slice(0, part.lastIndexOf("-"))];
+    return site ? link(`${site}/browse/${part}`, part) : part;
+  });
+}
+
+function ago(at) {
+  const min = Math.max(0, Math.round((Date.now() - new Date(at)) / 60000));
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  if (min < 60 * 24) return `${Math.floor(min / 60)} h ago`;
+  const days = Math.floor(min / 60 / 24);
+  return days === 1 ? "1 day ago" : `${days} days ago`;
+}
+const when = (at) => el("time", { datetime: at }, ago(at));
+const many = (n, thing) => `${n} ${thing}${n === 1 ? "" : "s"}`;
+
+// ---- what this tab knows ----
+let data = null;       // the last answer from /api/list
+let lost = null;       // when the daemon stopped answering
+let toast = null;      // {said, undo}
+let asked = 0;         // numbers each load, so a slow old answer never replaces a newer one
+let same = "";         // the last answer as text: when the next one matches, nothing is redrawn
+let laid = 0;          // bricks on the floor at the last draw
+const ui = { open: new Set(), brief: new Set(), board: new Map(), wrong: new Map(), busy: new Set() };
+const made = new Map(); // row id -> {sign, node}: a row is rebuilt only when it changed
+const purging = () => location.hash === "#purge";
+
+// The purge's own memory lasts as long as the tab, so a reload does not offer Keep twice. An
+// item is known by when it was parked and its line, since undoing an archive renames it.
+const keyOf = (row) => `${row.created} ${row.line}`;
+const blank = () => ({ seen: [], settled: {}, scanned: false });
+let purge = JSON.parse(sessionStorage.getItem("purge") || "null") || blank();
+const remember = () => sessionStorage.setItem("purge", JSON.stringify(purge));
+
+// ---- talking to the daemon ----
+// Read the list again; true when something changed. A redraw that changes nothing would still
+// drop the text he has selected.
+async function load() {
+  const mine = ++asked;
+  const before = same;
+  try {
+    const answer = await fetch("/api/list");
+    const text = await answer.text();
+    if (mine !== asked) return false;
+    if (!answer.ok) throw new Error(JSON.parse(text).error);
+    data = JSON.parse(text);
+    same = text;
+    lost = null;
+  } catch (error) {
+    if (mine !== asked) return false;
+    lost = lost || { at: new Date(), why: error instanceof TypeError ? "" : error.message };
+    same = "";
+  }
+  if (purging() && data && !lost) startPurge();
+  return same !== before;
+}
+const refresh = async () => { await load(); draw(); };
+
+async function post(path, body) {
+  try {
+    const answer = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { ok: answer.ok, ...(await answer.json()) };
+  } catch {
+    return { ok: false, error: "The daemon did not answer, so nothing may have changed." };
+  }
+}
+
+async function act(row, action, more) {
+  if (ui.busy.has(row.id)) return;
+  ui.busy.add(row.id);
+  ui.wrong.delete(row.id);
+  if (action.startsWith("open")) toast = { said: "Opening it in cmux…" };
+  draw();
+  const got = await post("/api/act", { id: row.id, created: row.created, action, ...more });
+  ui.busy.delete(row.id);
+  if (!got.ok) {
+    ui.wrong.set(row.id, got.error);
+    if (action.startsWith("open")) toast = null;
+  } else {
+    if (got.said) toast = { said: got.said, undo: got.undo };
+    if (action === "board") ui.board.delete(row.id);
+    if (purging() && (action === "keep" || action === "open-behind")) {
+      purge.settled[keyOf(row)] = action === "keep" ? "Kept" : "Opened";
+      remember();
+    }
+  }
+  await load();
+  if (!got.ok && !data?.rows.some((r) => r.id === row.id)) toast = { said: got.error };
+  draw();
+}
+
+async function undo() {
+  const back = toast.undo;
+  toast = null;
+  const got = await post("/api/act", back);
+  toast = { said: got.ok ? got.said : got.error };
+  // Undoing a split removes a row nobody decided on, so it must not lay a brick.
+  if (got.ok && back.task) {
+    purge.seen = purge.seen.filter((k) => k !== `${back.task.created} ${back.text}`);
+    remember();
+  }
+  await refresh();
+}
+
+async function scan() {
+  const got = await post("/api/scan", {});
+  if (!got.ok) toast = { said: got.error };
+  await refresh();
+}
+
+function startPurge() {
+  const before = purge.seen.length;
+  purge.seen = [...new Set([...purge.seen, ...data.rows.map(keyOf)])];
+  const old = !data.news_at || Date.now() - new Date(data.news_at) > OLD_NEWS_MS;
+  if (!purge.scanned) {
+    purge.scanned = true;
+    if (old && data.rows.length && !data.scan.running) scan();
+  } else if (before === purge.seen.length) return;
+  remember();
+}
+
+async function finishPurge() {
+  const left = undecided().length;
+  const got = await post("/api/act", { action: "finish" });
+  if (got.ok) {
+    purge = blank();
+    sessionStorage.removeItem("purge");
+    history.replaceState(null, "", location.pathname);
+    toast = { said: left ? `Purge finished. ${many(left, "row")} left as they were.` : "Purge finished." };
+  } else toast = { said: got.error };
+  await refresh();
+  scrollTo(0, 0);
+}
+const undecided = () => data.rows.filter((row) => !purge.settled[keyOf(row)]);
+
+// ---- drawing ----
+function runNote(run, named) {
+  const of = named && run.text && `${run.text}: `;
+  if (run.state === "running")
+    return el("p", { class: "run" }, of, el("b", {}, "Running: "), `${run.what}. Started `, when(run.at), ".");
+  const links = (run.links || []).flatMap((address) => [" ", link(address, address.split("/").pop())]);
+  const head = run.state === "done" ? "Done: " : "Not done: ";
+  return el("p", { class: "run" }, of, el("b", {}, head), links.length ? run.said : tickets(run.said), links);
+}
+
+// Shown once on a row whose project has no board saved: until it has one, or is said to have
+// none, there is nowhere to open a ticket.
+function askBoard(row) {
+  if (!row.project || data.boards[row.project]) return null;
+  if (ui.board.has(row.id)) return boardForm(row);
+  return button(`Set Jira board for ${row.project}`, `${row.id}/board`, () => {
+    ui.board.set(row.id, { link: "" });
+    draw();
+    document.querySelector(`[data-f="${row.id}/link"]`)?.focus();
+  }, { title: "Tickets can be opened from here once vamp knows which board they go to" });
+}
+
+function boardForm(row) {
+  const save = (given) => act(row, "board", { link: given });
+  const typed = ui.board.get(row.id);
+  return el(
+    "form",
+    { submit: (event) => { event.preventDefault(); save(typed.link); } },
+    el("input", {
+      "data-f": `${row.id}/link`,
+      "aria-label": `Jira board for ${row.project}`,
+      placeholder: `Board link or key for ${row.project}`,
+      value: typed.link,
+      input: (event) => { typed.link = event.target.value; },
+    }),
+    el("button", { type: "submit", "data-f": `${row.id}/save` }, "Save board"),
+    button("No board", `${row.id}/none`, () => save("none")),
+    button("Cancel", `${row.id}/cancel`, () => { ui.board.delete(row.id); draw(); }),
+  );
+}
+
+// What a background run could do for a task (no `text`) or a loose end: only what can work.
+function background(row, text, offer) {
+  const spot = `${row.id}/${text || ""}`;
+  const running = data.runs.some((r) => r.state === "running" && r.id === row.id && r.text === (text || null));
+  if (running) return [];
+  const more = text ? { text } : {};
+  const board = data.boards[row.project];
+  const found = [];
+  if (offer) found.push(button(`Do it: ${offer}`, `${spot}/do`, () => act(row, "do", { ...more, seen: offer })));
+  if (board && board !== "none")
+    found.push(button(`Ticket in ${board}`, `${spot}/ticket`, () => act(row, "ticket", more)));
+  return found;
+}
+
+const WOKE = {
+  reply: (who) => (who ? `Reply from ${who}` : "A reply came in"),
+  "only-you": () => "Only you can do this",
+  blocked: (who) => (who ? `${who} is blocked` : "Someone is blocked"),
+  fyi: (who) => (who ? `For your information, from ${who}` : "For your information"),
+};
+const TIER = { soon: "Soon", week: "This week", someday: "Someday" };
+
+function looseEnd(row, end) {
+  const spot = `${row.id}/${end.text}`;
+  const run = data.runs.find((r) => r.id === row.id && r.created === row.created && r.text === end.text);
+  return el(
+    "li",
+    {},
+    el("span", { class: "text" }, tickets(end.text)),
+    el(
+      "div",
+      { class: "tools" },
+      background(row, end.text, end.do),
+      el(
+        "div",
+        { class: "set" },
+        button("Split out", `${spot}/split`, () => act(row, "split", { text: end.text }), {
+          title: "Give this loose end a row of its own on the list",
+        }),
+        button("Done", `${spot}/done`, () => act(row, "done", { text: end.text })),
+        button("Drop", `${spot}/drop`, () => act(row, "dropped", { text: end.text })),
+      ),
+    ),
+    run && runNote(run),
+  );
+}
+
+const THREAD = { slack: "Slack", pr: "Pull request", jira: "Jira", gmail: "Gmail thread" };
+function thread(ref) {
+  const [kind, rest] = [ref.slice(0, ref.indexOf(":")), ref.slice(ref.indexOf(":") + 1)];
+  if (!THREAD[kind]) return el("li", {}, link(ref, ref));
+  if (kind === "jira") return el("li", {}, "Jira: ", tickets(rest));
+  return el("li", {}, `${THREAD[kind]}: `, link(rest, rest.replace(/^https:\/\//, "")));
+}
+
+const part = (title, ...body) => el("div", {}, el("h4", {}, title), body);
+
+function looseEnds(row) {
+  const gone = data.runs.filter(
+    (r) => r.id === row.id && r.created === row.created && r.text && !row.open.some((o) => o.text === r.text),
+  );
+  if (!row.open.length && !gone.length) return null;
+  return part("Loose ends", el("ul", { class: "ends" },
+    row.open.map((end) => looseEnd(row, end)),
+    gone.map((r) => el("li", {}, el("span", { class: "text" }, r.text), runNote(r))),
+  ), row.open.length > 0 && el("div", { class: "board" }, askBoard(row)));
+}
+
+function inside(row) {
+  const parts = [];
+  if (row.detail) parts.push(part("Detail", el("p", {}, tickets(row.detail))));
+  if (row.wake) parts.push(part("Waiting on", el("p", {}, tickets(row.wake))));
+  const ends = looseEnds(row);
+  if (ends) parts.push(ends);
+  if (row.threads.length) parts.push(part("Links", el("ul", {}, row.threads.map(thread))));
+  if (row.brief) {
+    const brief = el("details", {
+      toggle: (event) => ui.brief[event.target.open ? "add" : "delete"](row.id),
+    }, el("summary", { "data-f": `${row.id}/brief` }, "Restart brief"), el("pre", {}, row.brief));
+    brief.open = ui.brief.has(row.id);
+    parts.push(brief);
+  }
+  if (!parts.length) parts.push(el("p", {}, "Nothing more was written down for this one."));
+  return el("div", { class: "inside", id: `in-${row.id}` }, parts);
+}
+
+function show(id) {
+  const node = document.getElementById(`row-${id}`);
+  node?.scrollIntoView({ block: "center" });
+  node?.querySelector(".line").focus();
+}
+
+function makeRow(row, settled) {
+  const open = ui.open.has(row.id);
+  // In a purge the loose ends show unasked until he has decided, since Drop drops them too.
+  const ends = purging() && !settled && !open ? looseEnds(row) : null;
+  const quietNews = row.news && row.news.status === "quiet" && /^no news\.?$/i.test(row.news.now);
+  const facts = el(
+    "p",
+    { class: "facts" },
+    settled && el("span", { class: "settled" }, settled),
+    el("span", {}, row.id),
+    row.kind === "task" && el("span", {}, "Task"),
+    el("span", {}, el("b", {}, TIER[row.tier])),
+    row.due && el("span", row.due_now ? { class: "now" } : {}, row.due[0].toUpperCase() + row.due.slice(1)),
+    el("span", {}, "Parked ", when(row.created)),
+    row.open.length > 0 && el("span", {}, many(row.open.length, "loose end")),
+    purging() && row.purges > 0 && !settled && el("span", {}, `Kept through ${many(row.purges, "purge")}`),
+    quietNews && el("span", {}, "No news, checked ", when(data.news_at)),
+  );
+  const what = el(
+    "div",
+    { class: "what" },
+    el("h3", {}, button(row.line, `${row.id}/line`, () => {
+      ui.open[open ? "delete" : "add"](row.id);
+      draw();
+    }, { class: "line", "aria-expanded": String(open), ...(open && { "aria-controls": `in-${row.id}` }) })),
+    facts,
+    row.fact && el("p", { class: "why" }, tickets(row.fact)),
+    row.expires !== null && el("p", { class: "expiry" }, row.expires === "gone"
+      ? "Its transcript is gone, so Open starts a new session from the brief."
+      : [el("b", {}, `Transcript deleted ${row.expires ? `in ${many(row.expires, "day")}` : "today"}. `),
+        "Open it before then to keep it."]),
+    row.woke && el("div", { class: "woke" },
+      el("p", {}, el("b", {}, `${(WOKE[row.woke.trigger] || WOKE.fyi)(row.woke.from)}: `), tickets(row.woke.why), " ", when(row.woke.at)),
+      button("Dismiss", `${row.id}/dismiss`, () => act(row, "dismiss", { seen: row.woke.at }))),
+    row.news && !quietNews && el("p", { class: "found" },
+      row.news.status === "finished" && el("b", {}, "Looks finished: "), tickets(row.news.now), " ",
+      el("time", { datetime: data.news_at, "data-before": "Checked " }, `Checked ${ago(data.news_at)}`)),
+    row.same.map((id) => {
+      const other = data.rows.find((r) => r.id === id);
+      return other && el("p", { class: "found" }, "Same work as ",
+        button(other.line, `${row.id}/same/${id}`, () => show(id), { class: "plain" }));
+    }),
+    data.runs.filter((r) => r.id === row.id && r.created === row.created && (r.text === null || !(open || ends))).map((r) => runNote(r, true)),
+    ui.wrong.has(row.id) && el("p", { class: "wrong", role: "alert" }, ui.wrong.get(row.id)),
+  );
+  const along = row.open.length ? `, with its ${many(row.open.length, "loose end")}` : "";
+  const main = (label, action, primary) => button(label, `${row.id}/${action}`, () => act(row, action), {
+    class: primary ? "primary" : "",
+    ...(along && (action === "done" || action === "dropped") ? { title: label + along, "aria-label": label + along } : {}),
+  });
+  const acts = el(
+    "div",
+    { class: "set acts", role: "group", "aria-label": `Actions for ${row.id}` },
+    purging() && !settled && main("Keep", "keep", !row.flipped),
+    main("Open", purging() ? "open-behind" : "open"),
+    main("Done", "done"),
+    main("Drop", "dropped", purging() && !settled && row.flipped),
+    main("Archive", "archive"),
+  );
+  const tools = row.kind === "task" ? [...background(row, null, row.do), askBoard(row)].filter(Boolean) : [];
+  return el(
+    "article",
+    {
+      class: `row ${row.kind}${settled ? " decided" : ""}${ui.busy.has(row.id) ? " busy" : ""}`,
+      id: `row-${row.id}`,
+      tabindex: "-1",
+      "aria-busy": String(ui.busy.has(row.id)),
+    },
+    what,
+    acts,
+    tools.length > 0 && el("div", { class: "tools" }, tools),
+    open && inside(row),
+    ends && el("div", { class: "inside" }, ends),
+  );
+}
+
+function rowNode(row) {
+  const settled = purging() ? purge.settled[keyOf(row)] : null;
+  const sign = JSON.stringify([
+    row, settled, purging(), data.news_at, data.boards[row.project], data.sites,
+    data.runs.filter((r) => r.id === row.id),
+    row.same.map((id) => data.rows.find((r) => r.id === id)?.line),
+    ui.open.has(row.id), ui.busy.has(row.id), ui.wrong.get(row.id), ui.board.has(row.id),
+  ]);
+  if (made.get(row.id)?.sign !== sign) made.set(row.id, { sign, node: makeRow(row, settled) });
+  return made.get(row.id).node;
+}
+
+function drawBand() {
+  const rows = data.rows;
+  const woken = rows.filter((row) => row.woke).length;
+  const left = undecided().length;
+  const total = purge.seen.length;
+  const label = (n, word) => [String(n), " ", el("span", {}, word)];
+  $("count").replaceChildren(
+    ...(purging()
+      ? [el("b", {}, label(total - left, `of ${total} decided`))]
+      : [el("b", {}, label(rows.length, "parked")), woken ? el("b", { class: "woken" }, label(woken, "woken")) : ""]),
+  );
+  const news = $("news");
+  const { running, failed } = data.scan;
+  news.classList.toggle("failed", Boolean(failed) && !running);
+  const last = data.news_at ? ["News from ", when(data.news_at)] : ["No news scan yet"];
+  if (running) news.replaceChildren("Checking Jira, Slack and Gmail. This takes a few minutes.");
+  else if (failed) news.replaceChildren(`${failed} `, ...last);
+  else news.replaceChildren(...last);
+  $("refresh").hidden = running || !rows.length;
+  $("start").hidden = purging() || !rows.length;
+  $("start").textContent = purge.seen.length ? "Resume purge" : "Start purge";
+  $("leave").hidden = $("finish").hidden = !purging();
+  $("finish").textContent = left ? `Finish purge (${left} undecided)` : "Finish purge";
+  const bricks = purging() ? total : 0;
+  const now = total - left;
+  $("floor").hidden = !purging();
+  $("floor").replaceChildren(
+    ...Array.from({ length: bricks }, (_, n) =>
+      el("i", { class: n < now ? (n >= laid ? "laid new" : "laid") : "" })),
+  );
+  laid = purging() ? now : 0;
+}
+
+function drawSay() {
+  const said = [];
+  if (lost) {
+    const time = lost.at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    said.push(el("p", { class: "trouble" }, lost.why
+      ? `The list could not be read: ${lost.why}`
+      : `The vamp daemon stopped answering at ${time}. ${data ? "This is the list as it was then, and the buttons will not work until it is back." : ""}`));
+    if (!lost.why) said.push(el("p", {}, `To start it again, run: ${RESTART}`));
+  }
+  if (data && purging()) {
+    if (data.purge.wakes.length)
+      said.push(el("p", { class: "aside" }, `Wakes since the last purge: ${data.purge.wakes.join("; ")}.`));
+  }
+  $("say").replaceChildren(...said);
+}
+
+function shelf() {
+  const list = data.archived;
+  const node = made.get("shelf")?.node || el("details", { id: "shelf" });
+  const sign = JSON.stringify(list);
+  if (made.get("shelf")?.sign !== sign) {
+    node.replaceChildren(
+      el("summary", { "data-f": "shelf" }, `Archived (${list.length})`),
+      el("ul", {}, list.map((item) => el("li", {},
+        el("div", {}, item.line, el("small", {}, item.topic, ", archived ", when(item.archived || item.created))),
+        button("Unarchive", `shelf/${item.id}`, () => act(item, "unarchive"), { "aria-label": `Unarchive ${item.line}` })))),
+    );
+    made.set("shelf", { sign, node });
+  }
+  return node;
+}
+
+function draw() {
+  // A rebuilt or removed row takes the keyboard's place with it, so note where that was.
+  const at = document.activeElement?.closest("[data-f]")?.dataset.f;
+  const spot = [...document.querySelectorAll(".row")].findIndex((r) => r.contains(document.activeElement));
+  drawSay();
+  if (data) {
+    drawBand();
+    const topics = [];
+    // A run that closed its row still has a result to show, with its ticket links.
+    const over = data.runs.filter((run) => !data.rows.some((r) => r.id === run.id && r.created === run.created));
+    if (over.length)
+      topics.push(el("section", { class: "topic" }, el("h2", {}, "Finished in the background"),
+        el("div", { class: "rows" }, over.map((run) => el("div", {}, el("p", {}, run.line), runNote(run))))));
+    let topic = null;
+    let rows = null;
+    for (const row of data.rows) {
+      if (row.topic !== topic) {
+        topic = row.topic;
+        rows = el("div", { class: "rows" });
+        topics.push(el("section", { class: "topic" }, el("h2", {}, topic), rows));
+      }
+      rows.append(rowNode(row));
+    }
+    if (!data.rows.length)
+      topics.push(el("p", { class: "topic" }, "Nothing is parked. To park a session, type /vamp park in it."));
+    if (data.archived.length) topics.push(shelf());
+    $("list").replaceChildren(...topics);
+  }
+  $("toast").hidden = !toast;
+  $("toast").replaceChildren(
+    ...(toast ? [el("span", {}, toast.said), toast.undo ? button("Undo", "undo", undo) : button("Close", "close", () => { toast = null; draw(); })] : []),
+  );
+  if (at && !document.activeElement?.closest("[data-f]")) {
+    const same = [...document.querySelectorAll("[data-f]")].find((node) => node.dataset.f === at);
+    const next = document.querySelectorAll(".row")[spot];
+    (same || (spot >= 0 && next))?.focus?.({ preventScroll: true });
+  }
+}
+
+$("refresh").addEventListener("click", scan);
+$("start").addEventListener("click", () => { location.hash = "purge"; });
+$("leave").addEventListener("click", () => { history.replaceState(null, "", location.pathname); draw(); });
+$("finish").addEventListener("click", finishPurge);
+addEventListener("hashchange", () => { scrollTo(0, 0); refresh(); });
+const poll = async () => { if (!document.hidden && (await load())) draw(); };
+document.addEventListener("visibilitychange", poll);
+setInterval(poll, POLL_MS);
+setInterval(() => {
+  for (const node of document.querySelectorAll("time"))
+    node.textContent = (node.dataset.before || "") + ago(node.dateTime);
+}, 30000);
+refresh();
+</script>
+</body>
+</html>

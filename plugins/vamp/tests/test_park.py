@@ -185,6 +185,7 @@ def test_a_board_is_a_key_from_a_link_or_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(park, "BOARDS_FILE", tmp_path / "boards.json")
+    monkeypatch.setattr(park, "SITES_FILE", tmp_path / "sites.json")
     site = "https://jira.example"
     for text, key in {
         f"{site}/jira/software/c/projects/TOY/boards/12": "TOY",
@@ -201,6 +202,9 @@ def test_a_board_is_a_key_from_a_link_or_none(
     assert "acme: TOY" in run(park_cli.cli, ["board", "acme", f"{site}/browse/TOY-9"]).output
     assert "no board" in run(park_cli.cli, ["board", "tools", "none"]).output
     assert (park.board("acme"), park.board("tools")) == ("TOY", "none")
+    assert json.loads(park.SITES_FILE.read_text()) == {"TOY": site}  # so its tickets can be links
+    run(park_cli.cli, ["board", "acme", "TOY"])  # a bare key names no site, and forgets none
+    assert json.loads(park.SITES_FILE.read_text()) == {"TOY": site}
     assert run(park_cli.cli, ["board", "acme", f"{site}/dashboards/1"]).exit_code == 1
 
 
@@ -529,7 +533,11 @@ def test_cli_open_switches_to_an_open_tab_or_opens_a_workspace(
     )
     monkeypatch.setattr(park_cli, "launch", lambda i, f, r: (tmp_path, ["claude", "x y"], None))
     monkeypatch.setattr(park_cli.cmux, "jump", lambda *a: calls.append(("jump", *a)))
-    monkeypatch.setattr(park_cli.cmux, "new_workspace", lambda *a: calls.append(("new", *a)))
+    monkeypatch.setattr(
+        park_cli.cmux,
+        "new_workspace",
+        lambda *a, focus=True: calls.append(("new", *a) if focus else ("behind", *a)),
+    )
     load = park.load
     monkeypatch.setattr(park, "load", lambda *_: load(tmp_path / "park"))
     monkeypatch.setattr(park_cli, "open_tabs", lambda: {SID: tab})
@@ -546,6 +554,10 @@ def test_cli_open_switches_to_an_open_tab_or_opens_a_workspace(
         None,
     )
     assert runner.invoke(park_cli.cli, ["open", "nobody"]).exit_code == 1
+    session = {"kind": "session", "session": SID}  # behind the purge: his focus stays put
+    assert "Already open" in park_cli.open_item(session, behind=True) and not calls
+    park_cli.open_item(session | {"session": "closed"}, behind=True)
+    assert calls.pop() == ("behind", str(tmp_path), "claude 'x y'", None)
 
 
 def test_done_keeps_how_the_item_left(tmp_path: Path) -> None:
@@ -720,3 +732,52 @@ def test_the_purge_tallies_wake_outcomes_since_the_last_purge(tmp_path: Path) ->
         "reply: 2 opened, 1 ignored",
         "fyi: 1 dismissed",
     ]
+
+
+def _open_item(**over: object) -> dict:
+    item = {"id": "zeller", "kind": "session", "created": "2026-01-05T17:00:00+00:00"}
+    brief = "Goal: build the toy\n\nOld session: claude --resume toy-session"
+    return item | {"open": ["Rename the toy column", "Tidy up"], "brief": brief} | over
+
+
+def test_save_replaces_the_file_in_one_step_and_leaves_no_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    park.save(_open_item(), tmp_path)
+
+    def fail(*_: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError):
+        park.save(_open_item(brief="half"), tmp_path)
+    assert park.load(tmp_path) == [_open_item()]  # the old item whole, and the draft not read
+
+
+def test_a_closed_loose_end_is_noted_in_the_brief_and_reopens_as_it_was(tmp_path: Path) -> None:
+    for brief in (_open_item()["brief"], "Goal: no old session line"):
+        item = _open_item(brief=brief)
+        park.close_end(item, "Rename the toy column", "TOY-12\ncreated", NOW, tmp_path)
+        (saved,) = park.load(tmp_path)
+        assert saved["open"] == ["Tidy up"]
+        note = "\nHandled since parking (2026-01-05): Rename the toy column: TOY-12 created"
+        assert note in saved["brief"]
+        assert "Old session:" not in saved["brief"].partition(note)[0]  # above that line
+        park.reopen_end(saved, "Rename the toy column", 0, tmp_path)
+        assert park.load(tmp_path) == [_open_item(brief=brief)]
+
+
+def test_restore_undoes_done_even_when_the_name_was_used_again(tmp_path: Path) -> None:
+    log = tmp_path / "wakes.jsonl"
+    woke = {"at": "2026-01-05T17:00:00+00:00", "trigger": "reply", "why": "Sam wrote back"}
+    item = _open_item(woke=woke)
+    park.save(item, tmp_path)
+    park.done(item, NOW, tmp_path, "dropped", log)
+    assert park.load(tmp_path) == []
+    assert park.restore("zeller", "2025-12-01T00:00:00+00:00", tmp_path) is None  # another one
+    assert park.restore("zeller", item["created"], tmp_path) == item
+    assert park.load(tmp_path) == [item] and not list((tmp_path / "done").glob("*"))
+    park.done(item, NOW, tmp_path, log=log)
+    park.save(_open_item(created="2026-01-06T09:00:00+00:00"), tmp_path)
+    back = park.restore("zeller", item["created"], tmp_path)
+    assert back and back["id"] != "zeller" and len(park.load(tmp_path)) == 2

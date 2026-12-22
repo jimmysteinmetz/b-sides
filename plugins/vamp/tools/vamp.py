@@ -15,7 +15,7 @@ import click
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib import park as parked
-from tools import agent_queue, bar, park
+from tools import agent_queue, bar, page, park
 
 LOOSE = {"ignore_unknown_options": True, "allow_extra_args": True}
 
@@ -44,10 +44,24 @@ def eod() -> None:
 
 
 @cli.command()
-def purge() -> None:
-    """Scan for news, then walk the park list: keep, done, drop, archive, resume, do it, ticket."""
-    _terminal("purge")
-    agent_queue.purge()
+@click.option("--keys", is_flag=True, help="The older purge: one key per item, in a terminal.")
+def purge(keys: bool) -> None:
+    """Purge the park list in the browser: keep, done, drop, archive, open, do it, ticket."""
+    if keys:  # until two real purges have gone through the page (2026-12-22)
+        _terminal("purge --keys")
+        agent_queue.purge()
+    else:
+        click.echo(page.visit("#purge"))
+
+
+@cli.command("list")
+@click.pass_context
+def list_page(ctx: click.Context) -> None:
+    """Open the park list in the browser; piped, or run by Claude, print it instead."""
+    if sys.stdout.isatty():
+        click.echo(page.visit())
+    else:
+        ctx.invoke(park.list_cmd)
 
 
 @cli.command()
@@ -87,7 +101,6 @@ def find_session() -> None:
 
 # (verb, group it comes from, its name there)
 VERBS = [
-    ("list", park.cli, "list"),
     ("show", park.cli, "show"),
     ("open", park.cli, "open"),
     ("resume", park.cli, "resume"),

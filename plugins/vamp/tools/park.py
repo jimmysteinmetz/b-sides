@@ -83,10 +83,8 @@ def goal_cmd(project: str, text: str | None) -> None:
 def board_cmd(project: str, link: str | None) -> None:
     """Show where a project's tickets go, or set it: a Jira board LINK, its key, or none."""
     if link:
-        key = park.board_key(link)
-        if key is None:
+        if park.set_board(project, link) is None:
             raise click.ClickException("No Jira project in that; give a board link, a key or none.")
-        park.set_goal(project, key, park.BOARDS_FILE)
     saved = park.board(project)
     where = {None: "not saved yet", "none": "no board, so no tickets"}.get(saved, saved)
     click.echo(f"Tickets for {project}: {where}")
@@ -324,17 +322,19 @@ def open_cmd(target: str | None, fork: bool, fresh: bool, new_cwd: str | None) -
     click.echo(f"Opened in a new workspace in {cwd}: {shlex.join(argv)[:80]}")
 
 
-def open_item(item: dict, fork: bool = False, fresh: bool = False) -> str:
+def open_item(item: dict, fork: bool = False, fresh: bool = False, behind: bool = False) -> str:
     """Open an item in a new cmux workspace and switch to it, or switch to its tab when the
-    session is open and being continued; say which. Shared by `vamp open`, the alligator's
-    Start and the queue."""
+    session is open and being continued; say which. With `behind`, for the purge, cmux stays
+    where it is. Shared by `vamp open`, the alligator's Start, the queue and the page."""
     tab = open_tabs().get(item["session"])
     if item["kind"] == "session" and tab and not (fork or fresh):
+        if behind:
+            return f"Already open in its tab, {clean_title(tab.title)}."
         cmux.jump(tab.workspace_ref, tab.surface_ref)
         return f"Switched to its open tab, {clean_title(tab.title)}."
     cwd, argv, why = launch(item, fork, fresh)
     try:
-        cmux.new_workspace(str(cwd), shlex.join(argv), item.get("title"))
+        cmux.new_workspace(str(cwd), shlex.join(argv), item.get("title"), focus=not behind)
     except cmux.CmuxError as exc:
         raise click.ClickException(f"cmux would not open it: {exc}") from exc
     fresh_note = f"Starting fresh from the brief: {why}.\n" if why else ""

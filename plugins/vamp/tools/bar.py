@@ -6,6 +6,7 @@ import fcntl
 import json
 import signal
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -473,6 +474,17 @@ def hold_lock(path: Path, wait: bool = True):
     return handle
 
 
+def serve_page() -> None:
+    """The vamp page, on a thread beside the drawing. Whatever goes wrong with it is one line in
+    the log and never stops the Bar. Imported here, since the page's imports reach this module."""
+    try:
+        from tools import page
+
+        page.serve()
+    except Exception as exc:
+        click.echo(f"The vamp page is not running: {exc}", err=True)
+
+
 def load_cast() -> dict[str, str]:
     """Each session's character as the daemon last saved it, so a restart does not recast."""
     try:
@@ -668,6 +680,7 @@ def daemon() -> None:
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so a plain kill also cleans up
     lock = hold_lock(LOCK_FILE)  # noqa: F841  held for as long as this process runs
+    threading.Thread(target=serve_page, daemon=True).start()
     device, held = Device(), load_cast()
     saved = dict(held)
     fetch_events = every(CALENDAR_S, gcal.fetch_events)

@@ -23,12 +23,14 @@ import subprocess
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from lib.handoff import CLAUDE_DIR, client_of, find_transcript, parse_handoff
 
 FOLDER = Path.home() / ".busybar" / "park"
 GOALS_FILE = Path.home() / ".busybar" / "project-goals.json"
 BOARDS_FILE = Path.home() / ".busybar" / "project-boards.json"
+SITES_FILE = Path.home() / ".busybar" / "jira-sites.json"  # Jira project key -> its site
 TIERS = ("soon", "week", "someday")
 TITLE_MAX = 40  # a parked session's topic, heading its group in `park list`
 LINE_MAX = 80  # a line is a title to scan in `park list`; the rest goes in detail or the brief
@@ -338,7 +340,32 @@ def find(name: str, folder: Path = FOLDER) -> dict[str, Any] | None:
 
 
 def save(item: dict[str, Any], folder: Path = FOLDER) -> None:
-    (folder / f"{item['id']}.json").write_text(json.dumps(item, indent=2))
+    """Write an item in one step, so a reader never meets half a file, which `load` would skip."""
+    path = folder / f"{item['id']}.json"
+    draft = path.with_name(f"{path.name}.{uuid4().hex}")  # not .json, so `load` passes it over
+    draft.write_text(json.dumps(item, indent=2))
+    os.replace(draft, path)
+
+
+def close_end(
+    item: dict[str, Any], text: str, how: str, now: datetime, folder: Path = FOLDER
+) -> None:
+    """Take a loose end off an item and note in its brief how it went: a session whose
+    transcript has expired restarts from the brief alone, and would redo it otherwise."""
+    item["open"].remove(text)
+    note = " ".join(f"Handled since parking ({now:%Y-%m-%d}): {text}: {how}".split())
+    head, mark, tail = (item.get("brief") or "").rpartition("\nOld session:")
+    item["brief"] = f"{head}\n{note}{mark}{tail}" if mark else f"{tail}\n{note}"
+    save(item, folder)
+
+
+def reopen_end(item: dict[str, Any], text: str, at: int, folder: Path = FOLDER) -> None:
+    """Undo `close_end`: the loose end goes back where it was, `at`, and its note goes."""
+    line = re.escape(" ".join(text.split()))
+    note = rf"\nHandled since parking \([\d-]+\): {line}: [^\n]*"
+    item["brief"] = re.sub(note, "", item.get("brief") or "", count=1)
+    item["open"].insert(at, text)
+    save(item, folder)
 
 
 def done(
@@ -359,6 +386,53 @@ def done(
     (folder / f"{item['id']}.json").unlink(missing_ok=True)
 
 
+def split_end(
+    item: dict[str, Any], text: str, now: datetime, folder: Path = FOLDER
+) -> dict[str, Any]:
+    """Give a loose end a row of its own at Jimmy's click, which is the word `record` wants
+    before it makes a task. Soon has to be earned by a fact, and this one has none of its own,
+    so a soon session's loose end starts at week. Returns the task."""
+    task = {
+        "id": _name({i["id"] for i in load(folder)}),
+        "kind": "task",
+        "title": item.get("title"),
+        "line": text,
+        "detail": f"Split out of: {item['line']}",
+        "asked": "split it out on the vamp page",
+        "tier": "week" if item["tier"] == "soon" else item["tier"],
+        "fact": None,
+        "due": None,
+        "tags": [t for t in (item.get("client"), item.get("project")) if t],
+        **{k: item.get(k) for k in ("session", "cwd", "client", "project")},
+        "created": now.isoformat(timespec="seconds"),
+        "purges": 0,
+    }
+    save(task, folder)
+    close_end(item, text, f"moved to its own row, {task['id']}", now, folder)
+    return task
+
+
+def restore(name: str, created: str, folder: Path = FOLDER) -> dict[str, Any] | None:
+    """Undo `done`: put the item back on the list as it was, or None when it is not in done/.
+    Names are used again, so `created` says which one; it takes a fresh name when its own is
+    in use."""
+    for path in sorted((folder / "done").glob("*.json"), reverse=True):
+        if path.stem.partition("-")[2] != name:
+            continue
+        try:
+            closed = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if closed.get("created") == created:
+            taken = {i["id"] for i in load(folder)}
+            back = {k: v for k, v in closed.items() if k not in ("outcome", "closed")}
+            back["id"] = name if name not in taken else _name(taken)
+            save(back, folder)
+            path.unlink()
+            return back
+    return None
+
+
 ARCHIVE = "archive"  # a folder in the list's: load() reads only the list's own files
 
 
@@ -368,12 +442,13 @@ def archive(
     """Put an item away for later: off the list, and so off the purge, the Bar and the wake
     checks, kept whole in archive/ until `unarchive`. Its name goes back to the pool and it is
     filed under a word in use neither there nor on the list, which is returned. A wake still
-    on it is logged as archived."""
+    on it is logged as archived. What it loses is kept as `was`, for an undo."""
     if item.get("woke"):
         _log_wake(item, "archived", now, log or WAKE_LOG)
     (folder / ARCHIVE).mkdir(parents=True, exist_ok=True)
     word = _name({i["id"] for i in load(folder) + load(folder / ARCHIVE)})
     kept = {k: v for k, v in item.items() if k != "woke"}
+    kept["was"] = {k: item[k] for k in ("id", "purges", "woke") if k in item}
     save(
         kept | {"id": word, "archived": now.isoformat(timespec="seconds")}, folder=folder / ARCHIVE
     )
@@ -381,12 +456,15 @@ def archive(
     return word
 
 
-def unarchive(item: dict[str, Any], folder: Path = FOLDER) -> dict[str, Any]:
+def unarchive(item: dict[str, Any], folder: Path = FOLDER, undo: bool = False) -> dict[str, Any]:
     """Put an archived item back on the list, its purge count starting over. It keeps its
-    archive word as its name unless an item on the list has it."""
+    archive word as its name unless an item on the list has it. With `undo` it comes back as
+    it was before: its old name, purge count and wake."""
     taken = {i["id"] for i in load(folder)}
-    back = {k: v for k, v in item.items() if k != "archived"} | {"purges": 0}
-    back["id"] = item["id"] if item["id"] not in taken else _name(taken)
+    back = {k: v for k, v in item.items() if k not in ("archived", "was")} | {"purges": 0}
+    if undo:
+        back |= item.get("was") or {}
+    back["id"] = back["id"] if back["id"] not in taken else _name(taken)
     save(back, folder=folder)
     (folder / ARCHIVE / f"{item['id']}.json").unlink(missing_ok=True)
     return back
@@ -646,14 +724,28 @@ def board(project: str | None, path: Path | None = None) -> str | None:
 
 def board_key(text: str) -> str | None:
     """The Jira project key in a board or ticket link, or a bare key; "none" stays as it is.
-    shortcut: only the key is kept, so a board on a second Jira site would be looked up on the
-    first; keep the site too once a project has one."""
+    shortcut: background runs get only the key, so a board on a second Jira site would be looked
+    up on the first; give them the saved site too once a project has one."""
     if text.strip().lower() == "none":
         return "none"
     link = re.search(r"(?:/projects/|/browse/|projectKey=)([A-Za-z][A-Za-z0-9_]+)", text)
     bare = re.fullmatch(r"\s*([A-Za-z][A-Za-z0-9_]+)\s*", text)
     found = link or bare
     return found.group(1).upper() if found else None
+
+
+def set_board(
+    project: str, text: str, boards: Path | None = None, sites: Path | None = None
+) -> str | None:
+    """Save where a project's tickets go, from a link, a key or "none", and answer the key, or
+    None when there is none in it. A link also says which site the key is on, so that tickets
+    can be linked to."""
+    key = board_key(text)
+    if key:
+        set_goal(project, key, boards or BOARDS_FILE)
+        if site := re.match(r"\s*(https://[\w.-]+)/", text):
+            set_goal(key, site.group(1), sites or SITES_FILE)
+    return key
 
 
 def age_days(item: dict[str, Any], now: datetime | None = None) -> int:

@@ -33,17 +33,24 @@ def test_the_scan_reads_with_searches_and_gives_news_by_item(
 
     def run_once(argv: list[str]) -> dict:
         argvs.append(argv)
-        answer = [{"id": "alpha", "status": "finished", "now": "TOY-9 Done 01-04 (Jira)"}]
+        ends = [{"text": "Rename the toy column", "do": "comment on TOY-7"}]
+        answer = [
+            {"id": "alpha", "status": "finished", "now": "TOY-9 Done 01-04 (Jira)"},
+            {"id": "eps", "status": "quiet", "now": "no news", "open": ends},
+        ]
         return {"structured_output": {"items": answer}, "total_cost_usd": 1.5}
 
     monkeypatch.setattr(wakecheck, "run_once", run_once)
     news, said = purgerun.scan(items, NOW)
-    assert news["alpha"]["status"] == "finished" and said == "Scanned 1 of 2: 1 with news ($1.50)."
+    assert news["alpha"]["status"] == "finished" and said == "Scanned 2 of 2: 1 with news ($1.50)."
     allowed = argvs[0][argvs[0].index("--allowedTools") + 1].split(",")
     assert "mcp__claude_ai_Gmail__search_threads" in allowed
     assert not any("create" in t or "transition" in t for t in allowed)  # the scan only reads
     assert '"tickets": [\n   "TOY-7"' in argvs[0][2] and '"goal": "toy"' in argvs[0][2]
     assert "Rename the toy column" in argvs[0][2] and purgerun.CAN_DO in argvs[0][2]
+    saved = json.loads(purgerun.NEWS_FILE.read_text())
+    assert saved == {"at": "2026-01-09T15:00:00+00:00", "items": news}
+    assert saved["items"]["eps"]["open"][0]["do"] == "comment on TOY-7"
     entry = json.loads(wakecheck.CHECKS_LOG.read_text())
     assert (entry["kind"], entry["cost_usd"]) == ("purge-scan", 1.5)
     assert wakecheck.last_opus() is None  # the scheduled Opus review still runs
@@ -53,6 +60,7 @@ def test_the_scan_reads_with_searches_and_gives_news_by_item(
 
     monkeypatch.setattr(wakecheck, "run_once", fail)
     assert purgerun.scan(items, NOW) == ({}, "The scan failed (budget spent); going on without it.")
+    assert json.loads(purgerun.NEWS_FILE.read_text()) == saved  # a failed scan keeps the last news
 
 
 def test_a_background_run_may_change_jira_and_worktrees_but_never_force_or_send(
