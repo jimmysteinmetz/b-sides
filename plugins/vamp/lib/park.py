@@ -285,6 +285,8 @@ def record(
                     k: found[k]
                     for k in ("wrote", "changed", "shipped", "jira_changed", "jira_read")
                 },
+                # Where he put its row on the page, and what he marked it for today.
+                **{k: old[k] for k in ("place", "today") if old and k in old},
                 **common,
             }
         )

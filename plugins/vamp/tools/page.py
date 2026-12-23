@@ -57,18 +57,36 @@ def topic(item: dict[str, Any]) -> str:
     return item.get("title") or f"Tasks from a {item.get('project') or '?'} session"
 
 
-def in_order(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Topics together, the most pressing first: woken, then by tier, then by due date."""
-    woken = [i["id"] for i in park.woken(items)]
+def in_order(items: list[dict[str, Any]], found: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """By tier, then the quickest to finish first by the scan's `found` (his ask, 2026-12-23),
+    those with no estimate last, until he moves a row: from then on each stays in the `place` he
+    gave it. A row with no place yet, parked since he last moved one, comes right after the row
+    it would have followed."""
 
     def rank(item: dict[str, Any]) -> tuple:
-        woke = woken.index(item["id"]) if item["id"] in woken else len(woken)
-        return woke, park.TIERS.index(item["tier"]), item.get("due") or "~", item["created"]
+        takes = found[item["id"]].get("minutes") or float("inf")
+        return park.TIERS.index(item["tier"]), takes, item.get("due") or "~", item["created"]
 
-    topics: dict[str, list[dict[str, Any]]] = {}
-    for item in sorted(items, key=rank):
-        topics.setdefault(topic(item), []).append(item)
-    return [item for group in topics.values() for item in group]
+    usual = sorted(items, key=rank)
+    order = sorted((i for i in usual if "place" in i), key=lambda i: i["place"])
+    for n, item in enumerate(usual):
+        if "place" not in item:
+            order.insert(order.index(usual[n - 1]) + 1 if n else 0, item)
+    return order
+
+
+def marked(item: dict[str, Any], today: date) -> str | None:
+    """`highlight` or `snooze` when he marked the row today; a mark ends with its day."""
+    mark = item.get("today") or {}
+    return mark.get("as") if mark.get("on") == today.isoformat() else None
+
+
+def bands(items: list[dict[str, Any]], today: date) -> dict[str, tuple[int, int]]:
+    """What comes before his own order: highlighted rows, then each woken one as the Bar ranks
+    them, then the rest, then snoozed rows. A row moves up and down only inside its band."""
+    woken = {item["id"]: (1, n) for n, item in enumerate(park.woken(items))}
+    by_mark = {"highlight": (0, 0), "snooze": (3, 0)}
+    return {i["id"]: by_mark.get(marked(i, today)) or woken.get(i["id"], (2, 0)) for i in items}
 
 
 def offers(item: dict[str, Any], found: dict[str, Any]) -> dict[str | None, str]:
@@ -120,9 +138,12 @@ class Desk:
         found = {i["id"]: self._found(i, news) for i in items}
         same = {(name, f["same_as"]) for name, f in found.items() if f.get("same_as")}
         same = {(a, b) for a, b in same | {(b, a) for a, b in same} if a != b and found.get(b)}
-        rows = []
-        for item in in_order(items):
+        rows, band = [], bands(items, now.date())
+        shown = sorted(in_order(items, found), key=lambda i: band[i["id"]])
+        spots = [None, *(band[i["id"]] for i in shown), None]
+        for n, item in enumerate(shown, 1):
             of, do = found[item["id"]], offers(item, found[item["id"]])
+            takes = {o["text"]: o.get("minutes") for o in of.get("open") or []}
             due = item.get("due") and date.fromisoformat(item["due"])
             expires = None  # days until Claude Code deletes a session's transcript, once few
             if item["kind"] == "session":
@@ -130,13 +151,20 @@ class Desk:
                 expires = "gone" if days is None else days if days <= EXPIRY_WARN_DAYS else None
             rows.append(
                 {k: item.get(k) for k in ("id", "created", "kind", "line", "tier", "fact")}
-                | {k: item.get(k) for k in ("wake", "woke", "detail", "brief", "project")}
+                | {k: item.get(k) for k in ("wake", "woke", "detail", "brief", "project", "place")}
                 | {
                     "topic": topic(item),
                     "due": due and due_label(due, now.date()),
                     "due_now": bool(due) and due <= now.date(),
                     "threads": item.get("threads") or [],
-                    "open": [{"text": t, "do": do.get(t)} for t in item.get("open") or []],
+                    "open": [
+                        {"text": t, "do": do.get(t), "minutes": takes.get(t)}
+                        for t in item.get("open") or []
+                    ],
+                    "minutes": of.get("minutes"),
+                    "mark": marked(item, now.date()),
+                    "up": spots[n - 1] == spots[n],
+                    "down": spots[n + 1] == spots[n],
                     "do": do.get(None),
                     "news": {"status": of.get("status"), "now": of["now"]} if of else None,
                     "same": sorted(b for a, b in same if a == item["id"]),
@@ -193,6 +221,13 @@ class Desk:
                 shelved = self._fresh(asked, self.folder / park.ARCHIVE)
                 back = park.unarchive(shelved, self.folder, undo=asked.get("undo") is True)
                 return {"said": f"Back on the list: {back['line']}"}
+            if action == "places":
+                places = asked.get("places") or {}
+                undo = {"action": "places", "places": self._place(places)}
+                return {
+                    "said": f"Back in {'your' if places else 'the default'} order.",
+                    "undo": undo,
+                }
             item = self._fresh(asked)
             this = {"id": item["id"], "created": item["created"]}
             ends = item.get("open") or []
@@ -228,6 +263,17 @@ class Desk:
                     if (item.get("woke") or {}).get("at") != asked.get("seen"):
                         raise Refused(409, STALE)
                     park.clear_wake(item, "dismissed", now, self.folder, self.wakes)
+                case "up" | "down":
+                    self._move(item, action == "down", now.date())
+                case "highlight" | "snooze" | "unmark":
+                    undo = this | {"action": marked(item, now.date()) or "unmark"}
+                    item.pop("today", None)
+                    if action != "unmark":
+                        item["today"] = {"on": now.date().isoformat(), "as": action}
+                    park.save(item, self.folder)
+                    said = {"highlight": "Highlighted for today", "snooze": "Snoozed for today"}
+                    said = said.get(action, "No longer marked for today")
+                    return {"said": f"{said}: {item['line']}", "undo": undo}
                 case "keep":
                     item["purges"] = item.get("purges", 0) + 1
                     park.save(item, self.folder)
@@ -240,6 +286,33 @@ class Desk:
                 case _:
                     raise Refused(400, f"No such action here: {action}")
         return {"said": ""}
+
+    def _place(self, places: dict[str, int]) -> dict[str, int]:
+        """Put the rows in these places, by name, and no others: none is the default order.
+        Returns the places they had, to undo it."""
+        items = park.load(self.folder)
+        for item in items:
+            if item.get("place") != places.get(item["id"]):
+                kept = {k: v for k, v in item.items() if k != "place"}
+                new = {"place": places[item["id"]]} if item["id"] in places else {}
+                park.save(kept | new, self.folder)
+        return {i["id"]: i["place"] for i in items if "place" in i}
+
+    def _move(self, item: dict[str, Any], down: bool, today: date) -> None:
+        """Move a row past the one next to it on the page. Today's marks and wakes put rows out
+        of his order, so it is his order that changes, and it is still there tomorrow."""
+        items, news = park.load(self.folder), self._news()
+        order = in_order(items, {i["id"]: self._found(i, news) for i in items})
+        band = bands(items, today)
+        ids = [i["id"] for i in order]
+        shown = sorted(ids, key=band.__getitem__)
+        to = shown.index(item["id"]) + (1 if down else -1)
+        if not 0 <= to < len(shown) or band[shown[to]] != band[item["id"]]:
+            raise Refused(409, STALE)
+        row = order.pop(ids.index(item["id"]))
+        ids.remove(item["id"])
+        order.insert(ids.index(shown[to]) + down, row)
+        self._place({each["id"]: place for place, each in enumerate(order)})
 
     def _open(self, asked: dict[str, Any], behind: bool, now: datetime) -> dict[str, Any]:
         said = open_item(self._fresh(asked), behind=behind)  # slow, so outside the lock

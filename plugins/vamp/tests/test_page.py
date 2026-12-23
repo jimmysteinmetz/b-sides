@@ -7,7 +7,7 @@ import json
 import threading
 import time
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -136,7 +136,7 @@ def test_the_page_runs_only_its_own_script_and_never_builds_markup(desk: Client)
     assert not any(word in text for word in ("innerHTML", "outerHTML", "insertAdjacentHTML"))
 
 
-def test_rows_come_woken_first_with_topics_together(desk: Client) -> None:
+def test_rows_come_woken_first_then_by_tier(desk: Client) -> None:
     desk.save(
         _item("alpha", tier="someday", title="Zoo", due="2020-01-01"),
         _item("beta", tier="soon", title="Bee", fact="The demo is Friday"),
@@ -148,6 +148,90 @@ def test_rows_come_woken_first_with_topics_together(desk: Client) -> None:
     assert listing["rows"][2]["topic"] == "Tasks from a toy session"
     assert listing["rows"][3]["due"] == "overdue" and listing["rows"][3]["due_now"]
     assert listing["news_at"] is None and listing["rows"][0]["news"] is None
+
+
+def test_a_row_moves_past_its_neighbour_and_stays_where_he_put_it(desk: Client) -> None:
+    names = ("alpha", "beta", "gamma", "delta")
+    items = {n: _item(n, title=n, due=f"2026-02-0{d}") for d, n in enumerate(names, 1)}
+    desk.save(*items.values())
+    assert list(desk.rows()) == list(names)
+    assert [(r["up"], r["down"]) for r in desk.rows().values()] == [
+        (False, True), (True, True), (True, True), (True, False)
+    ]  # fmt: skip
+    assert desk.act(items["delta"], "up")[0] == 200
+    assert desk.act(items["alpha"], "down")[0] == 200
+    assert list(desk.rows()) == ["beta", "alpha", "delta", "gamma"]
+    assert desk.act(items["beta"], "up")[0] == 409  # already first
+    assert desk.act(items["gamma"], "down")[0] == 409
+    # Parked since: each goes after the row it would have followed, wherever he moved that.
+    desk.save(_item("eps", due="2026-03-01"), _item("first", tier="soon"))
+    moved = ["first", "beta", "alpha", "delta", "eps", "gamma"]
+    assert list(desk.rows()) == moved
+    desk.act(items["beta"], "down")
+    desk.act(items["beta"], "up")
+
+    before = desk.items()
+    answer, out = desk.ask("POST", "/api/act", {"action": "places", "places": {}})
+    assert answer.status == 200 and not any("place" in i for i in desk.items().values())
+    assert list(desk.rows()) == ["first", *names, "eps"]
+    assert desk.ask("POST", "/api/act", out["undo"])[0].status == 200
+    assert desk.items() == before and list(desk.rows()) == moved
+
+
+def test_the_default_order_is_tier_then_the_quickest_first(desk: Client) -> None:
+    takes = {"long": 60, "quick": 5, "unknown": 0, "later": 2}
+    desk.save(
+        _item("unscanned", tier="soon", due="2026-01-01", title="A"),
+        _item("unknown", tier="soon", title="B"),
+        _item("long", tier="soon", title="C"),
+        _item("later", tier="week", title="C"),  # its topic does not lift it over a soon row
+        _item("quick", tier="soon", title="D", due="2026-05-01"),
+    )
+    desk.news(**{name: {"minutes": m} for name, m in takes.items()})
+    assert list(desk.rows()) == ["quick", "long", "unscanned", "unknown", "later"]
+
+
+def test_a_mark_lasts_the_day_and_leaves_his_order_alone(desk: Client) -> None:
+    names = ("alpha", "beta", "gamma", "delta")
+    items = {n: _item(n, title=n, due=f"2026-02-0{d}") for d, n in enumerate(names, 1)}
+    items["gamma"]["woke"] = WOKE
+    desk.save(*items.values())
+    assert list(desk.rows()) == ["gamma", "alpha", "beta", "delta"]
+    status, out = desk.act(items["alpha"], "snooze")
+    assert (status, out["said"]) == (200, "Snoozed for today: The alpha line")
+    assert desk.act(items["delta"], "highlight")[0] == 200
+    rows = desk.rows()
+    assert list(rows) == ["delta", "gamma", "beta", "alpha"]
+    assert [r["mark"] for r in rows.values()] == ["highlight", None, None, "snooze"]
+    assert not any(r["up"] or r["down"] for r in rows.values())  # each alone in its band
+    assert desk.act(items["gamma"], "down")[0] == 409  # a wake stays above until he deals with it
+    # A move made while rows are marked must not make today's places last.
+    assert desk.act(items["beta"], "highlight")[0] == 200
+    assert desk.act(items["delta"], "up")[0] == 200
+    assert list(desk.rows()) == ["delta", "beta", "gamma", "alpha"]
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    for item in desk.items().values():
+        if "today" in item:
+            desk.save(item | {"today": item["today"] | {"on": yesterday}})
+    assert list(desk.rows()) == ["gamma", "alpha", "delta", "beta"]
+    assert not any(r["mark"] for r in desk.rows().values())
+
+    desk.act(items["alpha"], "highlight")
+    undo = desk.act(items["alpha"], "snooze")[1]["undo"]
+    assert desk.ask("POST", "/api/act", undo)[0].status == 200
+    assert desk.rows()["alpha"]["mark"] == "highlight"
+    assert desk.act(items["alpha"], "unmark")[0] == 200
+    assert "today" not in desk.items()["alpha"]
+
+
+def test_rows_and_loose_ends_say_how_long_the_scan_thinks_they_take(desk: Client) -> None:
+    desk.save(_item("alpha"), _item("beta"))
+    ends = [{"text": "Tidy up", "do": "", "minutes": 5}]
+    desk.news(alpha={"minutes": 30, "open": ends}, beta={})  # beta: a scan from before estimates
+    rows = desk.rows()
+    assert rows["alpha"]["minutes"] == 30
+    assert [(o["do"], o["minutes"]) for o in rows["alpha"]["open"]] == [(None, None), (None, 5)]
+    assert rows["beta"]["minutes"] is None
 
 
 def test_news_shows_on_both_of_a_pair_and_not_on_what_was_parked_since(desk: Client) -> None:

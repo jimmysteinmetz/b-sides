@@ -76,6 +76,16 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   page's Refresh news, when a purge starts on news over a day old, and by itself on weekday
   mornings at 7:00, or when the Mac wakes if that is before noon (`Desk.morning`, one try a day;
   his ask, 2026-12-22). The daemon's launchd `PATH` needs `~/.local/bin`, where `claude` is.
+- Order (his asks, 2026-12-23): highlighted rows, then woken ones, then the rest, then snoozed
+  ones; Up and Down work only inside one of those. By default the rest go by tier, then the
+  quickest to finish first, with no estimate last; the topic no longer keeps rows together. `place` on an item is where he put it,
+  and lasts; the first move gives every row one, and a row parked later goes after the row it
+  would have followed. Default order, shown once a row has a place, takes them all off. `today` is `{"on": <date>, "as": "highlight" | "snooze"}` and counts only on
+  that date, so nothing has to clear it. Parking a session again keeps both. They change the page
+  only: `vamp list` as text and the Bar do not read them, and a purge hides the marks and buttons.
+- The times on rows and loose ends are his hands-on minutes, as on the Bar, judged by the news scan
+  (`minutes` in `news.json`, in the steps of `purgerun.MINUTES`), so a row parked or split out since
+  the last scan has none until the next one.
 - On the page olive means a wake, orange out of time or failed, bronze dealt with (the bricks
   under the purge's count), blue a link or the keyboard's place. No colour carries anything the
   words do not.

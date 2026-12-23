@@ -58,6 +58,10 @@ RUNS = park.FOLDER / "runs"
 CAN_DO = """a Jira status move, a comment on or a new Jira ticket, or removing a git worktree
 that has no changes"""
 
+# What the scan may say an item takes, in Jimmy's own minutes: steps, so that an estimate does
+# not wander from one morning to the next. 0 is nothing left for him, or no telling.
+MINUTES = (0, 2, 5, 10, 20, 30, 60, 120, 240, 480)
+
 SCAN_SCHEMA = {
     "type": "object",
     "required": ["items"],
@@ -66,18 +70,23 @@ SCAN_SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object",
-                "required": ["id", "status", "now", "do", "open", "same_as"],
+                "required": ["id", "status", "now", "minutes", "do", "open", "same_as"],
                 "properties": {
                     "id": {"type": "string"},
                     "status": {"enum": ["finished", "moved", "quiet"]},
                     "now": {"type": "string"},
+                    "minutes": {"enum": list(MINUTES)},
                     "do": {"type": "string"},
                     "open": {
                         "type": "array",
                         "items": {
                             "type": "object",
-                            "required": ["text", "do"],
-                            "properties": {"text": {"type": "string"}, "do": {"type": "string"}},
+                            "required": ["text", "minutes", "do"],
+                            "properties": {
+                                "text": {"type": "string"},
+                                "minutes": {"enum": list(MINUTES)},
+                                "do": {"type": "string"},
+                            },
                         },
                     },
                     "same_as": {"type": "string"},
@@ -151,13 +160,19 @@ now: one line under 100 characters with the news, its date and where it is ("ACM
 to Done 12-03 (Jira)", "Robin sent the credentials 12-03 (Gmail)", "already a ticket:
 ACME-301"), or "no news". Quote nothing else from a message. Never guess: an item you could
 not check is quiet, with "could not check: <why>".
+minutes: about how long the item takes Jimmy to finish from where it stands now, one of
+{", ".join(map(str, MINUTES))}. He works through Claude Code, so count only his own hands-on
+time: reading, deciding, reviewing, trying things out, writing to people; not the time Claude
+runs or a wait for someone. A session's covers all that is left of it, loose ends included. 0
+when nothing is left for him to do, or you cannot tell.
 do: for a task a background run could finish by itself right now, what it would do, under 60
 characters ("move ACME-205 to Done"). All such a run can do is {CAN_DO}. It cannot edit code
 or files, commit, push, delete a branch or file, send a message or decide anything. When the
 task needs any of that, waits on someone, or is a session, do is "".
-open: the item's own loose ends (its "open" list) that such a run could finish by itself right
-now, by the same rules: text is the loose end copied exactly, do is what the run would do.
-Leave out every other loose end; [] when there are none.
+open: every one of the item's own loose ends (its "open" list), [] when it has none: text is
+the loose end copied exactly; minutes is for that loose end alone, by the rules above; do is
+what such a run would do when it could finish the loose end by itself right now, by the same
+rules, and "" when it could not.
 same_as: the id of another item here that covers the same work, even in different words or
 from another session; "" when there is none. Sharing a topic or a ticket is not enough: doing
 one would have to leave little or nothing of the other.

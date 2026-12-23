@@ -110,7 +110,16 @@ main, .say { max-width: 76rem; margin: 0 auto; padding: 0 1.5rem; }
 .row:focus { outline: none; }
 .row.busy { opacity: .55; }
 .row .what { max-width: 44rem; }
-.row .acts { grid-column: 2; grid-row: 1; align-self: start; }
+.row .acts { grid-column: 2; grid-row: 1; align-self: start; display: grid; gap: .4rem; justify-items: end; }
+/* His marks for today, in weight and not in colour: the words beside them say which it is. */
+.row.highlight {
+  margin: -.6rem 0 -.6rem -1.5rem;
+  padding: .6rem .6rem .6rem calc(1.5rem - 3px);
+  border-left: 3px solid var(--ink);
+  background: var(--press);
+}
+.row.highlight button:not(.line, .primary, .plain):hover { background: var(--edge); }
+.row.snooze:not(:hover, :focus-within) { opacity: .5; }
 .row .inside { grid-column: 1 / -1; }
 
 .line {
@@ -181,6 +190,9 @@ main, .say { max-width: 76rem; margin: 0 auto; padding: 0 1.5rem; }
 .set button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
 .set button:last-child { border-radius: 0 5px 5px 0; }
 .set button:focus-visible { position: relative; z-index: 1; }
+.sort button { padding: .2rem .55rem; font-size: .8125rem; }
+.sort button:not(.primary) { color: var(--quiet); }
+.sort [aria-disabled="true"] { opacity: .45; cursor: default; }
 
 .inside { margin-top: .9rem; padding: .2rem 0 .3rem; display: grid; gap: 1.1rem; }
 .inside h4 { font-size: .875rem; color: var(--quiet); }
@@ -188,6 +200,7 @@ main, .say { max-width: 76rem; margin: 0 auto; padding: 0 1.5rem; }
 .ends { display: grid; gap: .7rem; margin-top: .3rem; }
 .ends li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .35rem 1.5rem; }
 .ends .text { flex: 1 1 22rem; max-width: 44rem; }
+.ends .takes { color: var(--quiet); font-size: .875rem; white-space: nowrap; }
 .ends .run { flex-basis: 100%; }
 .tools { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: flex-end; }
 .tools button { padding: .28rem .6rem; }
@@ -236,7 +249,8 @@ pre { margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: i
 @media (max-width: 62rem) {
   .topic { grid-template-columns: minmax(0, 1fr); gap: .35rem; padding: 1.1rem 0 1.25rem; }
   .row { grid-template-columns: minmax(0, 1fr); }
-  .row .acts { grid-column: 1; grid-row: auto; margin-top: .6rem; }
+  .row.highlight { margin-top: .15rem; }
+  .row .acts { grid-column: 1; grid-row: auto; margin-top: .6rem; display: flex; flex-wrap: wrap; }
   main, .say, .band .in { padding-left: 1.75rem; padding-right: 1.25rem; }
 }
 </style>
@@ -246,6 +260,7 @@ pre { margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: i
   <div class="in">
     <h1 id="count"></h1>
     <p class="news" id="news"></p>
+    <button id="usual" type="button" title="Soonest first, then the quickest to finish">Default order</button>
     <button id="refresh" type="button">Refresh news</button>
     <button id="start" type="button" class="primary">Start purge</button>
     <button id="leave" type="button">Back to the list</button>
@@ -305,6 +320,8 @@ function ago(at) {
   return days === 1 ? "1 day ago" : `${days} days ago`;
 }
 const when = (at) => el("time", { datetime: at }, ago(at));
+const span = (min) => (min < 60 ? `${min} min` : `${min / 60} h`);
+const TAKES = { title: "Your own time on it, not Claude's, as the last news scan judged it" };
 const many = (n, thing) => `${n} ${thing}${n === 1 ? "" : "s"}`;
 
 // ---- what this tab knows ----
@@ -384,6 +401,20 @@ async function act(row, action, more) {
   await load();
   if (!got.ok && !data?.rows.some((r) => r.id === row.id)) toast = { said: got.error };
   draw();
+}
+
+// Moves the page along with the row, so the button stays under the pointer for the next click.
+async function move(row, way) {
+  const top = () => document.getElementById(`row-${row.id}`)?.getBoundingClientRect().top;
+  const before = top();
+  await act(row, way);
+  scrollBy(0, top() - before || 0);
+}
+
+async function usualOrder() {
+  const got = await post("/api/act", { action: "places", places: {} });
+  toast = got.ok ? { said: got.said, undo: got.undo } : { said: got.error };
+  await refresh();
 }
 
 async function undo() {
@@ -499,7 +530,8 @@ function looseEnd(row, end) {
   return el(
     "li",
     {},
-    el("span", { class: "text" }, tickets(end.text)),
+    el("span", { class: "text" }, tickets(end.text),
+      end.minutes > 0 && el("span", { class: "takes", ...TAKES }, ` about ${span(end.minutes)}`)),
     el(
       "div",
       { class: "tools" },
@@ -565,6 +597,7 @@ function show(id) {
 
 function makeRow(row, settled) {
   const open = ui.open.has(row.id);
+  const mark = purging() ? null : row.mark;
   // In a purge the loose ends show unasked until he has decided, since Drop drops them too.
   const ends = purging() && !settled && !open ? looseEnds(row) : null;
   const quietNews = row.news && row.news.status === "quiet" && /^no news\.?$/i.test(row.news.now);
@@ -572,9 +605,11 @@ function makeRow(row, settled) {
     "p",
     { class: "facts" },
     settled && el("span", { class: "settled" }, settled),
+    mark && el("span", {}, el("b", {}, mark === "highlight" ? "Highlighted today" : "Snoozed today")),
     el("span", {}, row.id),
     row.kind === "task" && el("span", {}, "Task"),
     el("span", {}, el("b", {}, TIER[row.tier])),
+    row.minutes > 0 && el("span", TAKES, `About ${span(row.minutes)}`),
     row.due && el("span", row.due_now ? { class: "now" } : {}, row.due[0].toUpperCase() + row.due.slice(1)),
     el("span", {}, "Parked ", when(row.created)),
     row.open.length > 0 && el("span", {}, many(row.open.length, "loose end")),
@@ -613,20 +648,33 @@ function makeRow(row, settled) {
     class: primary ? "primary" : "",
     ...(along && (action === "done" || action === "dropped") ? { title: label + along, "aria-label": label + along } : {}),
   });
+  // Not `disabled` at the end of its run, which would take the keyboard's place away.
+  const step = (label, way) => button(label, `${row.id}/${way}`, () => row[way] && move(row, way), {
+    "aria-label": `Move ${way}`, ...(!row[way] && { "aria-disabled": "true" }),
+  });
+  const toggle = (label, as, title) => button(label, `${row.id}/${as}`, () => act(row, mark === as ? "unmark" : as), {
+    class: mark === as ? "primary" : "", "aria-pressed": String(mark === as), title,
+  });
   const acts = el(
     "div",
-    { class: "set acts", role: "group", "aria-label": `Actions for ${row.id}` },
-    purging() && !settled && main("Keep", "keep", !row.flipped),
-    main("Open", purging() ? "open-behind" : "open"),
-    main("Done", "done"),
-    main("Drop", "dropped", purging() && !settled && row.flipped),
-    main("Archive", "archive"),
+    { class: "acts", role: "group", "aria-label": `Actions for ${row.id}` },
+    el("div", { class: "set" },
+      purging() && !settled && main("Keep", "keep", !row.flipped),
+      main("Open", purging() ? "open-behind" : "open"),
+      main("Done", "done"),
+      main("Drop", "dropped", purging() && !settled && row.flipped),
+      main("Archive", "archive")),
+    !purging() && el("div", { class: "set sort" },
+      step("Up", "up"),
+      step("Down", "down"),
+      toggle("Highlight", "highlight", "To the top of the list, for today"),
+      toggle("Snooze", "snooze", "To the bottom of the list and dimmed, for today")),
   );
   const tools = row.kind === "task" ? [...background(row, null, row.do), askBoard(row)].filter(Boolean) : [];
   return el(
     "article",
     {
-      class: `row ${row.kind}${settled ? " decided" : ""}${ui.busy.has(row.id) ? " busy" : ""}`,
+      class: `row ${row.kind}${mark ? ` ${mark}` : ""}${settled ? " decided" : ""}${ui.busy.has(row.id) ? " busy" : ""}`,
       id: `row-${row.id}`,
       tabindex: "-1",
       "aria-busy": String(ui.busy.has(row.id)),
@@ -669,6 +717,7 @@ function drawBand() {
   if (running) news.replaceChildren("Checking Jira, Slack and Gmail. This takes a few minutes.");
   else if (failed) news.replaceChildren(`${failed} `, ...last);
   else news.replaceChildren(...last);
+  $("usual").hidden = purging() || rows.every((row) => row.place === null);
   $("refresh").hidden = running || !rows.length;
   $("start").hidden = purging() || !rows.length;
   $("start").textContent = purge.seen.length ? "Resume purge" : "Start purge";
@@ -755,6 +804,7 @@ function draw() {
   }
 }
 
+$("usual").addEventListener("click", usualOrder);
 $("refresh").addEventListener("click", scan);
 $("start").addEventListener("click", () => { location.hash = "purge"; });
 $("leave").addEventListener("click", () => { history.replaceState(null, "", location.pathname); draw(); });
