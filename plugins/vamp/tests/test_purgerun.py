@@ -48,6 +48,7 @@ def test_the_scan_reads_with_searches_and_gives_news_by_item(
     assert not any("create" in t or "transition" in t for t in allowed)  # the scan only reads
     assert '"tickets": [\n   "TOY-7"' in argvs[0][2] and '"goal": "toy"' in argvs[0][2]
     assert "Rename the toy column" in argvs[0][2] and purgerun.CAN_DO in argvs[0][2]
+    assert "one of\n0, 2, 5, 10, 20, 30, 60, 120, 240, 480. He works" in argvs[0][2]
     saved = json.loads(purgerun.NEWS_FILE.read_text())
     assert saved == {"at": "2026-01-09T15:00:00+00:00", "items": news}
     assert saved["items"]["eps"]["open"][0]["do"] == "comment on TOY-7"

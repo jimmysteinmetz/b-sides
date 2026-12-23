@@ -159,7 +159,10 @@ def test_record_writes_items_and_reparking_replaces_the_session(
     assert moved["title"] == "Toy pipeline"
 
     again = {**SESSION, "line": "toy pipeline, credentials arrived"}
-    park.record({"session": again, "tasks": []}, found, NOW, folder)
+    kept = {"place": 3, "today": {"on": "2026-01-05", "as": "highlight"}}  # set on the page
+    park.save(parked | kept, folder)
+    (reparked,) = park.record({"session": again, "tasks": []}, found, NOW, folder)
+    assert kept.items() <= reparked.items() and "place" not in moved
     items = park.load(folder)
     assert [i["open"] for i in items if i["kind"] == "session"] == [[]]  # replaced, not added to
     assert {i["line"] for i in items} == {
