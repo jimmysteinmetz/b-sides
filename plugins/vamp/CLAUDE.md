@@ -85,7 +85,11 @@ Progress sections before changing behaviour or picking up an unfinished phase.
   only: `vamp list` as text and the Bar do not read them, and a purge hides the marks and buttons.
 - The times on rows and loose ends are his hands-on minutes, as on the Bar, judged by the news scan
   (`minutes` in `news.json`, in the steps of `purgerun.MINUTES`), so a row parked or split out since
-  the last scan has none until the next one.
+  the last scan has none until the next one. Each has an icon to scan by (his ask, 2026-12-23;
+  `PACE` in `page.html`): racecar under 10 min, car under 30, walker up to 1 h, turtle over.
+- `/#time` (By time) is the same data on one line each, the quickest first, for a gap before a call:
+  every loose end, and every row as a whole, since a row can need more than its loose ends do.
+  Snoozed ones come last. `/#row-<name>` opens that row on the list.
 - On the page olive means a wake, orange out of time or failed, bronze dealt with (the bricks
   under the purge's count), blue a link or the keyboard's place. No colour carries anything the
   words do not.

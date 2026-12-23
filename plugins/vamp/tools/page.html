@@ -80,6 +80,10 @@ a { color: var(--blue); overflow-wrap: anywhere; }
 .band h1 b { font-weight: 600; }
 .band h1 span { color: #5cc6fb; font-weight: 500; }
 .band h1 .woken, .band h1 .woken span { color: #c0d06a; }
+.band nav { display: flex; gap: 1.1rem; }
+.band nav a { padding: .3rem 0; color: #c9ced2; text-decoration: none; }
+.band nav a:hover { color: #fff; }
+.band nav [aria-current] { color: #fff; box-shadow: 0 2px #fff; }
 .band .news { margin-left: auto; font-size: .875rem; color: #c9ced2; }
 .band .news.failed { color: #ff9a62; }
 .floor { display: flex; flex-direction: row-reverse; gap: 2px; height: 9px; padding-top: 2px; }
@@ -119,7 +123,7 @@ main, .say { max-width: 76rem; margin: 0 auto; padding: 0 1.5rem; }
   background: var(--press);
 }
 .row.highlight button:not(.line, .primary, .plain):hover { background: var(--edge); }
-.row.snooze:not(:hover, :focus-within) { opacity: .5; }
+:is(.row, .quick).snooze:not(:hover, :focus-within) { opacity: .5; }
 .row .inside { grid-column: 1 / -1; }
 
 .line {
@@ -148,6 +152,8 @@ main, .say { max-width: 76rem; margin: 0 auto; padding: 0 1.5rem; }
 
 .facts { display: flex; flex-wrap: wrap; gap: 0 1.1rem; margin-top: .15rem; font-size: .875rem; color: var(--quiet); }
 .facts b { font-weight: 600; color: var(--ink); }
+.facts .time { color: var(--ink); }
+.pace { display: inline-block; width: 1.75rem; font-size: 1.25rem; line-height: 1; vertical-align: -.1em; }
 .facts .now { color: var(--orange); font-weight: 600; }
 .why { font-size: .9375rem; margin-top: .15rem; }
 .expiry { font-size: .9375rem; margin-top: .15rem; color: var(--quiet); }
@@ -221,6 +227,22 @@ input {
 details summary { cursor: pointer; width: fit-content; color: var(--quiet); font-size: .875rem; }
 pre { margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .9375rem; }
 
+/* The time tab: one line each, so a page of them can be read at a glance. */
+.quick {
+  display: grid;
+  grid-template-columns: 3.75rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 .75rem;
+  padding: .25rem 0;
+  border-top: 1px solid var(--rule);
+}
+.quick:first-child { border-top: 0; padding-top: 0; }
+.quick:focus { outline: none; }
+.quick.busy { opacity: .55; }
+.quick .takes { color: var(--quiet); font-size: .9375rem; }
+.quick small { margin-left: .5rem; font-size: .875rem; color: var(--quiet); }
+.quick button { padding: .2rem .55rem; font-size: .8125rem; }
+
 #shelf { border-top: 1px solid var(--rule); padding-top: 1.25rem; }
 #shelf ul { display: grid; gap: .9rem; margin-top: 1rem; }
 #shelf li { display: flex; justify-content: space-between; align-items: start; gap: 1.5rem; }
@@ -259,6 +281,7 @@ pre { margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: i
 <header class="band">
   <div class="in">
     <h1 id="count"></h1>
+    <nav id="tabs" aria-label="Views"><a id="tab-list" href="#">List</a><a id="tab-time" href="#time">By time</a></nav>
     <p class="news" id="news"></p>
     <button id="usual" type="button" title="Soonest first, then the quickest to finish">Default order</button>
     <button id="refresh" type="button">Refresh news</button>
@@ -322,6 +345,15 @@ function ago(at) {
 const when = (at) => el("time", { datetime: at }, ago(at));
 const span = (min) => (min < 60 ? `${min} min` : `${min / 60} h`);
 const TAKES = { title: "Your own time on it, not Claude's, as the last news scan judged it" };
+// How long a job is, to see without reading; the time itself is always written beside it.
+const PACE = [
+  { under: 10, icon: "🏎️", label: "Under 10 min" },
+  { under: 30, icon: "🚗", label: "10 to 30 min" },
+  { under: 61, icon: "🚶", label: "30 min to 1 h" },
+  { under: Infinity, icon: "🐢", label: "Over 1 h" },
+];
+const paceOf = (min) => (min > 0 ? PACE.find((pace) => min < pace.under) : null);
+const icon = (pace) => el("span", { class: "pace", "aria-hidden": "true" }, pace.icon);
 const many = (n, thing) => `${n} ${thing}${n === 1 ? "" : "s"}`;
 
 // ---- what this tab knows ----
@@ -334,6 +366,7 @@ let laid = 0;          // bricks on the floor at the last draw
 const ui = { open: new Set(), brief: new Set(), board: new Map(), wrong: new Map(), busy: new Set() };
 const made = new Map(); // row id -> {sign, node}: a row is rebuilt only when it changed
 const purging = () => location.hash === "#purge";
+const timing = () => location.hash === "#time";
 
 // The purge's own memory lasts as long as the tab, so a reload does not offer Keep twice. An
 // item is known by when it was parked and its line, since undoing an archive renames it.
@@ -399,7 +432,7 @@ async function act(row, action, more) {
     }
   }
   await load();
-  if (!got.ok && !data?.rows.some((r) => r.id === row.id)) toast = { said: got.error };
+  if (!got.ok && (timing() || !data?.rows.some((r) => r.id === row.id))) toast = { said: got.error };
   draw();
 }
 
@@ -531,7 +564,7 @@ function looseEnd(row, end) {
     "li",
     {},
     el("span", { class: "text" }, tickets(end.text),
-      end.minutes > 0 && el("span", { class: "takes", ...TAKES }, ` about ${span(end.minutes)}`)),
+      end.minutes > 0 && el("span", { class: "takes", ...TAKES }, " ", icon(paceOf(end.minutes)), `about ${span(end.minutes)}`)),
     el(
       "div",
       { class: "tools" },
@@ -604,12 +637,12 @@ function makeRow(row, settled) {
   const facts = el(
     "p",
     { class: "facts" },
+    row.minutes > 0 && el("span", { class: "time", ...TAKES }, icon(paceOf(row.minutes)), `About ${span(row.minutes)}`),
     settled && el("span", { class: "settled" }, settled),
     mark && el("span", {}, el("b", {}, mark === "highlight" ? "Highlighted today" : "Snoozed today")),
     el("span", {}, row.id),
     row.kind === "task" && el("span", {}, "Task"),
     el("span", {}, el("b", {}, TIER[row.tier])),
-    row.minutes > 0 && el("span", TAKES, `About ${span(row.minutes)}`),
     row.due && el("span", row.due_now ? { class: "now" } : {}, row.due[0].toUpperCase() + row.due.slice(1)),
     el("span", {}, "Parked ", when(row.created)),
     row.open.length > 0 && el("span", {}, many(row.open.length, "loose end")),
@@ -717,7 +750,10 @@ function drawBand() {
   if (running) news.replaceChildren("Checking Jira, Slack and Gmail. This takes a few minutes.");
   else if (failed) news.replaceChildren(`${failed} `, ...last);
   else news.replaceChildren(...last);
-  $("usual").hidden = purging() || rows.every((row) => row.place === null);
+  $("tabs").hidden = purging() || !rows.length;
+  $("tab-list").ariaCurrent = timing() ? null : "page";
+  $("tab-time").ariaCurrent = timing() ? "page" : null;
+  $("usual").hidden = purging() || timing() || rows.every((row) => row.place === null);
   $("refresh").hidden = running || !rows.length;
   $("start").hidden = purging() || !rows.length;
   $("start").textContent = purge.seen.length ? "Resume purge" : "Start purge";
@@ -765,33 +801,71 @@ function shelf() {
   return node;
 }
 
+function byPlace() {
+  const topics = [];
+  // A run that closed its row still has a result to show, with its ticket links.
+  const over = data.runs.filter((run) => !data.rows.some((r) => r.id === run.id && r.created === run.created));
+  if (over.length)
+    topics.push(el("section", { class: "topic" }, el("h2", {}, "Finished in the background"),
+      el("div", { class: "rows" }, over.map((run) => el("div", {}, el("p", {}, run.line), runNote(run))))));
+  let topic = null;
+  let rows = null;
+  for (const row of data.rows) {
+    if (row.topic !== topic) {
+      topic = row.topic;
+      rows = el("div", { class: "rows" });
+      topics.push(el("section", { class: "topic" }, el("h2", {}, topic), rows));
+    }
+    rows.append(rowNode(row));
+  }
+  if (!data.rows.length)
+    topics.push(el("p", { class: "topic" }, "Nothing is parked. To park a session, type /vamp park in it."));
+  if (data.archived.length) topics.push(shelf());
+  return topics;
+}
+
+function quick({ row, text, line, min }) {
+  const spot = `time/${row.id}/${text || ""}`;
+  const along = !text && row.open.length ? `with its ${many(row.open.length, "loose end")}` : "";
+  const done = along ? `Done, ${along}` : "Done";
+  return el(
+    "li",
+    { class: `quick${row.mark === "snooze" ? " snooze" : ""}${ui.busy.has(row.id) ? " busy" : ""}`, tabindex: "-1" },
+    el("span", { class: "takes", ...TAKES }, min > 0 && span(min)),
+    el("div", {}, tickets(line), " ", el("small", {}, along && `${along}, `,
+      el("a", { href: `#row-${row.id}`, "data-f": `${spot}/row`, title: "Show it on the list" }, row.topic))),
+    el("div", { class: "set" },
+      button("Open", `${spot}/open`, () => act(row, "open")),
+      button("Done", `${spot}/done`, () => act(row, "done", text && { text }), { title: done, "aria-label": done })),
+  );
+}
+
+// Every loose end and every row on a line of its own, the quickest first and ties in the list's
+// order, to see what fits before a call. A row's time covers its loose ends, so they count twice:
+// some rows need more than their loose ends do, and that work would be missing otherwise.
+function byTime() {
+  const jobs = data.rows.flatMap((row) => [
+    ...row.open.map((end) => ({ row, text: end.text, line: end.text, min: end.minutes })),
+    { row, line: row.line, min: row.minutes },
+  ]).sort((a, b) => (a.min || 0) - (b.min || 0));
+  const snoozed = jobs.filter((job) => job.row.mark === "snooze");
+  const today = jobs.filter((job) => job.row.mark !== "snooze");
+  return [
+    ...PACE.map((pace) => [[icon(pace), pace.label], today.filter((job) => paceOf(job.min) === pace)]),
+    ["No estimate yet", today.filter((job) => !paceOf(job.min))],
+    ["Snoozed today", snoozed],
+  ].filter(([, group]) => group.length).map(([label, group]) =>
+    el("section", { class: "topic" }, el("h2", {}, label), el("ul", {}, group.map(quick))));
+}
+
 function draw() {
   // A rebuilt or removed row takes the keyboard's place with it, so note where that was.
   const at = document.activeElement?.closest("[data-f]")?.dataset.f;
-  const spot = [...document.querySelectorAll(".row")].findIndex((r) => r.contains(document.activeElement));
+  const spot = [...document.querySelectorAll(".row, .quick")].findIndex((r) => r.contains(document.activeElement));
   drawSay();
   if (data) {
     drawBand();
-    const topics = [];
-    // A run that closed its row still has a result to show, with its ticket links.
-    const over = data.runs.filter((run) => !data.rows.some((r) => r.id === run.id && r.created === run.created));
-    if (over.length)
-      topics.push(el("section", { class: "topic" }, el("h2", {}, "Finished in the background"),
-        el("div", { class: "rows" }, over.map((run) => el("div", {}, el("p", {}, run.line), runNote(run))))));
-    let topic = null;
-    let rows = null;
-    for (const row of data.rows) {
-      if (row.topic !== topic) {
-        topic = row.topic;
-        rows = el("div", { class: "rows" });
-        topics.push(el("section", { class: "topic" }, el("h2", {}, topic), rows));
-      }
-      rows.append(rowNode(row));
-    }
-    if (!data.rows.length)
-      topics.push(el("p", { class: "topic" }, "Nothing is parked. To park a session, type /vamp park in it."));
-    if (data.archived.length) topics.push(shelf());
-    $("list").replaceChildren(...topics);
+    $("list").replaceChildren(...(timing() && data.rows.length ? byTime() : byPlace()));
   }
   $("toast").hidden = !toast;
   $("toast").replaceChildren(
@@ -799,7 +873,7 @@ function draw() {
   );
   if (at && !document.activeElement?.closest("[data-f]")) {
     const same = [...document.querySelectorAll("[data-f]")].find((node) => node.dataset.f === at);
-    const next = document.querySelectorAll(".row")[spot];
+    const next = document.querySelectorAll(".row, .quick")[spot];
     (same || (spot >= 0 && next))?.focus?.({ preventScroll: true });
   }
 }
@@ -809,7 +883,13 @@ $("refresh").addEventListener("click", scan);
 $("start").addEventListener("click", () => { location.hash = "purge"; });
 $("leave").addEventListener("click", () => { history.replaceState(null, "", location.pathname); draw(); });
 $("finish").addEventListener("click", finishPurge);
-addEventListener("hashchange", () => { scrollTo(0, 0); refresh(); });
+addEventListener("hashchange", async () => {
+  const id = location.hash.startsWith("#row-") && location.hash.slice(5);
+  if (id) ui.open.add(id);
+  scrollTo(0, 0);
+  await refresh();
+  if (id) show(id);
+});
 const poll = async () => { if (!document.hidden && (await load())) draw(); };
 document.addEventListener("visibilitychange", poll);
 setInterval(poll, POLL_MS);
